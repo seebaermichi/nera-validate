@@ -1,9 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import path from 'path'
-import fs from 'fs/promises'
-import os from 'os'
-import { spawnSync } from 'child_process'
-import { fileURLToPath } from 'url'
+import path from 'node:path'
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import {
     validateOutput,
     hasErrors,
@@ -24,7 +24,8 @@ const legalFooter =
 // `<h1>`, and links to the legal pages — all on one line, so the lines above
 // stay put.
 const page = (htmlAttrs = ' lang="en"') =>
-    `<!DOCTYPE html>\n<html${htmlAttrs}>\n  <head>\n    <title>T</title>\n  </head>\n  <body>\n    <a href="#main">Skip</a><main id="main"><h1>Hi</h1></main>${legalFooter}\n  </body>\n</html>\n`
+    `<!DOCTYPE html>\n<html${htmlAttrs}>\n  <head>\n    <title>T</title>\n  </head>\n  <body>\n` +
+    `    <a href="#main">Skip</a><main id="main"><h1>Hi</h1></main>${legalFooter}\n  </body>\n</html>\n`
 
 // A full page around the given head and body markup, one element per line from
 // line 1, so a finding's line is easy to predict: the head starts at line 4,
@@ -130,7 +131,7 @@ describe('validateOutput', () => {
                     file: 'public/fragment.html',
                     line: null,
                     rule: 'a11y-html-lang',
-                })
+                }),
             )
         })
 
@@ -1284,7 +1285,7 @@ describe('validateOutput', () => {
             const [finding] = results
             expect(finding.file).toBe('public/about.html')
             expect(finding.message).toContain(
-                'on 2 pages, e.g. public/about.html, public/index.html)'
+                'on 2 pages, e.g. public/about.html, public/index.html)',
             )
             expect(finding.files).toEqual([
                 { file: 'public/about.html', line: 2 },
@@ -1299,7 +1300,7 @@ describe('validateOutput', () => {
             }
             const [finding] = validateOutput({ cwd })
             expect(finding.message).toContain(
-                'on 4 pages, e.g. public/a.html, public/b.html, public/c.html, …)'
+                'on 4 pages, e.g. public/a.html, public/b.html, public/c.html, …)',
             )
             expect(finding.files).toHaveLength(4)
         })
@@ -1347,7 +1348,7 @@ describe('validateOutput', () => {
                 expect.objectContaining({
                     file: 'config/validate.yaml',
                     severity: 'warning',
-                })
+                }),
             )
             const lang = results.find((r) => r.rule === 'a11y-html-lang')
             expect(lang.severity).toBe('warning')
@@ -1363,7 +1364,7 @@ describe('validateOutput', () => {
                 expect.objectContaining({
                     file: 'config/validate.yaml',
                     severity: 'error',
-                })
+                }),
             )
             expect(results.find((r) => r.rule === 'a11y-html-lang')).toBeDefined()
         })
@@ -1374,7 +1375,7 @@ describe('validateOutput', () => {
             await buildSite()
             await write(
                 'pages/index.md',
-                '---\nlayout: x\nvalidate_ignore: [a11y-html-lang]\n---\n'
+                '---\nlayout: x\nvalidate_ignore: [a11y-html-lang]\n---\n',
             )
             await write('public/index.html', page(''))
             expect(validateOutput({ cwd })).toEqual([])
@@ -1384,7 +1385,7 @@ describe('validateOutput', () => {
             await buildSite()
             await write(
                 'pages/index.md',
-                '---\nlayout: x\nvalidate_ignore: a11y-html-lang\n---\n'
+                '---\nlayout: x\nvalidate_ignore: a11y-html-lang\n---\n',
             )
             await write('public/index.html', page(''))
             expect(validateOutput({ cwd })).toEqual([])
@@ -1394,7 +1395,7 @@ describe('validateOutput', () => {
             await buildSite()
             await write(
                 'pages/index.md',
-                '---\nlayout: x\nvalidate_ignore: [a11y-html-lang]\n---\n'
+                '---\nlayout: x\nvalidate_ignore: [a11y-html-lang]\n---\n',
             )
             await write('pages/about.md', '---\nlayout: x\n---\n')
             await write('public/index.html', page(''))
@@ -1413,7 +1414,7 @@ describe('validateOutput', () => {
             await write('public/tags/b.html', page(''))
             await write(
                 'config/validate.yaml',
-                'ignore:\n  a11y-html-lang: [public/tags]\n'
+                'ignore:\n  a11y-html-lang: [public/tags]\n',
             )
             const results = validateOutput({ cwd })
             expect(results).toHaveLength(1)
@@ -1426,7 +1427,7 @@ describe('validateOutput', () => {
             await write('public/tags/a.html', page(''))
             await write(
                 'config/validate.yaml',
-                'ignore:\n  a11y-title: [public/tags]\n'
+                'ignore:\n  a11y-title: [public/tags]\n',
             )
             const results = validateOutput({ cwd })
             expect(results.map((r) => r.rule)).toEqual(['a11y-html-lang'])

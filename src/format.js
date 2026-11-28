@@ -34,7 +34,7 @@ export function formatResults(results) {
             const loc = r.line != null ? `:${r.line}` : ''
             const label = paint(
                 r.severity,
-                r.severity === 'error' ? COLORS.error : COLORS.warning
+                r.severity === 'error' ? COLORS.error : COLORS.warning,
             )
             out.push(`  ${loc.padEnd(5)} ${label}  ${r.message}  ${paint(r.rule, COLORS.dim)}`)
         }

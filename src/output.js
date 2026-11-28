@@ -1,5 +1,5 @@
-import fssync from 'fs'
-import path from 'path'
+import fssync from 'node:fs'
+import path from 'node:path'
 import YAML from 'yaml'
 import { resolveSiteModel } from '@nera-static/core'
 import { extractFrontmatter } from './frontmatter.js'
@@ -183,7 +183,7 @@ function collapse(findings) {
                 `${first.message} (on ${files.length} pages, e.g. ` +
                 `${examples.join(', ')}${more})`,
             files: group.map(({ file, line, source }) =>
-                source ? { file, line, source } : { file, line }
+                source ? { file, line, source } : { file, line },
             ),
         }
     })
@@ -191,7 +191,7 @@ function collapse(findings) {
 
 /**
  * Check a site's BUILT output for accessibility, privacy, legal-notice and
- * structured-data problems a parser can decide (ROADMAP-compliance.md).
+ * structured-data problems a parser can decide.
  * Read-only, like validateSite, but over `dir` (default `public/`) rather than
  * the sources — its HTML, and its CSS and JavaScript for the rules that read
  * them — so it needs a build first and throws when there is no HTML to read.
@@ -213,7 +213,7 @@ export function validateOutput({ cwd = process.cwd(), dir = 'public' } = {}) {
     const htmlFiles = walkFiles(outDir, '.html').sort()
     if (htmlFiles.length === 0) {
         throw new Error(
-            `no built HTML in ${rel(cwd, outDir) || '.'}/ — run \`nera build\` first`
+            `no built HTML in ${rel(cwd, outDir) || '.'}/ — run \`nera build\` first`,
         )
     }
 

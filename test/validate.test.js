@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import path from 'path'
-import fs from 'fs/promises'
-import os from 'os'
+import path from 'node:path'
+import fs from 'node:fs/promises'
+import os from 'node:os'
 import { validateSite, hasErrors } from '../index.js'
 
 let cwd
@@ -11,23 +11,23 @@ async function buildValidSite() {
     await fs.mkdir(path.join(cwd, 'config'), { recursive: true })
     await fs.writeFile(
         path.join(cwd, 'config', 'app.yaml'),
-        'name: Test\nlang: en\n'
+        'name: Test\nlang: en\n',
     )
     await fs.mkdir(path.join(cwd, 'pages'), { recursive: true })
     await fs.writeFile(
         path.join(cwd, 'pages', 'index.md'),
-        '---\nlayout: pages/default.pug\ntitle: Home\n---\n# Hello\n'
+        '---\nlayout: pages/default.pug\ntitle: Home\n---\n# Hello\n',
     )
     const views = path.join(cwd, 'theme', 'views')
     await fs.mkdir(path.join(views, 'layouts'), { recursive: true })
     await fs.mkdir(path.join(views, 'pages'), { recursive: true })
     await fs.writeFile(
         path.join(views, 'layouts', 'layout.pug'),
-        'html\n  body\n    block content\n'
+        'html\n  body\n    block content\n',
     )
     await fs.writeFile(
         path.join(views, 'pages', 'default.pug'),
-        'extends ../layouts/layout\n\nblock content\n  main !{ content }\n'
+        'extends ../layouts/layout\n\nblock content\n  main !{ content }\n',
     )
 }
 
@@ -51,7 +51,7 @@ describe('validateSite', () => {
         await buildValidSite()
         await fs.writeFile(
             path.join(cwd, 'pages', 'draft.md'),
-            '---\ntitle: Draft\n---\n# no layout here\n'
+            '---\ntitle: Draft\n---\n# no layout here\n',
         )
         const results = validateSite({ cwd })
 
@@ -67,7 +67,7 @@ describe('validateSite', () => {
         await buildValidSite()
         await fs.writeFile(
             path.join(cwd, 'pages', 'draft.md'),
-            '---\ntitle: Draft\n---\n# no layout here\n'
+            '---\ntitle: Draft\n---\n# no layout here\n',
         )
         await fs.writeFile(path.join(cwd, 'pages', 'bare.md'), '# no frontmatter\n')
         const lines = Object.fromEntries(validateSite({ cwd })
@@ -80,7 +80,7 @@ describe('validateSite', () => {
         await buildValidSite()
         await fs.writeFile(
             path.join(cwd, 'pages', 'index.md'),
-            '---\nlayout: pages/missing.pug\ntitle: Home\n---\n# Hello\n'
+            '---\nlayout: pages/missing.pug\ntitle: Home\n---\n# Hello\n',
         )
         const results = validateSite({ cwd })
 
@@ -97,7 +97,7 @@ describe('validateSite', () => {
         // Add a broken include to the layout.
         await fs.writeFile(
             path.join(cwd, 'theme', 'views', 'layouts', 'layout.pug'),
-            'html\n  head\n    include ../partials/missing\n  body\n    block content\n'
+            'html\n  head\n    include ../partials/missing\n  body\n    block content\n',
         )
         const results = validateSite({ cwd })
 
@@ -112,12 +112,12 @@ describe('validateSite', () => {
         await buildValidSite()
         await fs.writeFile(
             path.join(cwd, 'pages', 'bad.md'),
-            '---\nlayout: pages/default.pug\ntitle: [unterminated\n---\n# body\n'
+            '---\nlayout: pages/default.pug\ntitle: [unterminated\n---\n# body\n',
         )
         const results = validateSite({ cwd })
 
         const finding = results.find(
-            (r) => r.rule === 'yaml-parse' && r.file === 'pages/bad.md'
+            (r) => r.rule === 'yaml-parse' && r.file === 'pages/bad.md',
         )
         expect(finding).toBeDefined()
         expect(finding.severity).toBe('error')
@@ -128,12 +128,12 @@ describe('validateSite', () => {
         await buildValidSite()
         await fs.writeFile(
             path.join(cwd, 'config', 'app.yaml'),
-            'name: Test\nlang: en\nname: Again\n'
+            'name: Test\nlang: en\nname: Again\n',
         )
         const results = validateSite({ cwd })
 
         const finding = results.find(
-            (r) => r.rule === 'yaml-parse' && r.file === 'config/app.yaml'
+            (r) => r.rule === 'yaml-parse' && r.file === 'config/app.yaml',
         )
         expect(finding).toBeDefined()
         expect(finding.severity).toBe('error')
@@ -144,7 +144,7 @@ describe('validateSite', () => {
         await buildValidSite()
         await fs.writeFile(
             path.join(cwd, 'config', 'app.yaml'),
-            'name: Test\ntheme: ./missing-theme\n'
+            'name: Test\ntheme: ./missing-theme\n',
         )
         const results = validateSite({ cwd })
 
@@ -160,18 +160,18 @@ describe('validateSite', () => {
         // the theme.
         await fs.writeFile(
             path.join(cwd, 'config', 'app.yaml'),
-            'name: Test\ntheme: ./my-theme\n'
+            'name: Test\ntheme: ./my-theme\n',
         )
         const themeViews = path.join(cwd, 'my-theme', 'views')
         await fs.mkdir(path.join(themeViews, 'pages'), { recursive: true })
         await fs.mkdir(path.join(themeViews, 'layouts'), { recursive: true })
         await fs.writeFile(
             path.join(themeViews, 'layouts', 'layout.pug'),
-            'html\n  body\n    block content\n'
+            'html\n  body\n    block content\n',
         )
         await fs.writeFile(
             path.join(themeViews, 'pages', 'default.pug'),
-            'extends ../layouts/layout\n\nblock content\n  main !{ content }\n'
+            'extends ../layouts/layout\n\nblock content\n  main !{ content }\n',
         )
         // Remove the site's own copies so only the theme provides them.
         await fs.rm(path.join(cwd, 'theme', 'views', 'pages', 'default.pug'))
@@ -188,28 +188,28 @@ describe('validateSite', () => {
             await buildValidSite()
             await fs.writeFile(
                 path.join(cwd, 'config', 'app.yaml'),
-                'name: Test\ntheme: ./my-theme\n'
+                'name: Test\ntheme: ./my-theme\n',
             )
             const themeViews = path.join(cwd, 'my-theme', 'views')
             await fs.mkdir(path.join(themeViews, 'layouts'), { recursive: true })
             await fs.mkdir(path.join(themeViews, 'pages'), { recursive: true })
             await fs.writeFile(
                 path.join(themeViews, 'layouts', 'layout.pug'),
-                'html\n  body\n    header Theme\n    block content\n'
+                'html\n  body\n    header Theme\n    block content\n',
             )
             await fs.writeFile(
                 path.join(themeViews, 'pages', 'default.pug'),
-                'extends ../layouts/layout\n\nblock content\n  main !{ content }\n'
+                'extends ../layouts/layout\n\nblock content\n  main !{ content }\n',
             )
             await fs.writeFile(
                 path.join(cwd, 'theme', 'views', 'layouts', 'layout.pug'),
-                siteLayout
+                siteLayout,
             )
         }
 
         it('warns when a nera new starter file hides a theme file', async () => {
             await buildThemedSite(
-                '//- nera:scaffold-default\nhtml\n  body\n    block content\n'
+                '//- nera:scaffold-default\nhtml\n  body\n    block content\n',
             )
             const results = validateSite({ cwd })
 
@@ -219,12 +219,12 @@ describe('validateSite', () => {
                     file: 'theme/views/layouts/layout.pug',
                     line: 1,
                     severity: 'warning',
-                })
+                }),
             )
             expect(finding.message).toContain('layouts/layout.pug')
             // Only the marked file is reported, and a warning keeps it valid.
             expect(
-                results.filter((r) => r.rule === 'theme-shadowed')
+                results.filter((r) => r.rule === 'theme-shadowed'),
             ).toHaveLength(1)
             expect(hasErrors(results)).toBe(false)
         })
@@ -239,7 +239,7 @@ describe('validateSite', () => {
             await buildValidSite()
             await fs.writeFile(
                 path.join(cwd, 'theme', 'views', 'layouts', 'layout.pug'),
-                '//- nera:scaffold-default\nhtml\n  body\n    block content\n'
+                '//- nera:scaffold-default\nhtml\n  body\n    block content\n',
             )
             expect(validateSite({ cwd })).toEqual([])
         })
@@ -248,7 +248,7 @@ describe('validateSite', () => {
             await buildThemedSite('html\n  body\n    block content\n')
             await fs.writeFile(
                 path.join(cwd, 'theme', 'views', 'pages', 'extra.pug'),
-                '//- nera:scaffold-default\np extra\n'
+                '//- nera:scaffold-default\np extra\n',
             )
             const results = validateSite({ cwd })
             expect(results.find((r) => r.rule === 'theme-shadowed')).toBeUndefined()
@@ -273,7 +273,7 @@ describe('validateSite', () => {
             if (validateYaml != null) {
                 await fs.writeFile(
                     path.join(cwd, 'config', 'validate.yaml'),
-                    validateYaml
+                    validateYaml,
                 )
             }
         }
@@ -289,7 +289,7 @@ describe('validateSite', () => {
         it('silences a rule on listed folders, with * for one segment', async () => {
             await buildSiteWithFragments(
                 'ignore:\n  layout-missing:\n' +
-                '    - pages/*/references\n    - ./pages/de/blog/drafts/\n'
+                '    - pages/*/references\n    - ./pages/de/blog/drafts/\n',
             )
             const results = validateSite({ cwd })
             expect(files(results, 'layout-missing'))
@@ -300,7 +300,7 @@ describe('validateSite', () => {
         it('matches a single file, and only for the named rule', async () => {
             await buildSiteWithFragments(
                 'ignore:\n  layout-missing: [pages/de/blog/forgotten.md]\n' +
-                '  layout-unresolved: [pages]\n'
+                '  layout-unresolved: [pages]\n',
             )
             expect(files(validateSite({ cwd }), 'layout-missing')).toEqual([
                 'pages/de/blog/drafts/x.md',
@@ -311,7 +311,7 @@ describe('validateSite', () => {
 
         it('does not match a folder by a name prefix', async () => {
             await buildSiteWithFragments(
-                'ignore:\n  layout-missing: [pages/de/ref]\n'
+                'ignore:\n  layout-missing: [pages/de/ref]\n',
             )
             expect(files(validateSite({ cwd }), 'layout-missing')).toHaveLength(4)
         })
@@ -319,7 +319,7 @@ describe('validateSite', () => {
         it('reports unusable values as config-invalid and ignores them', async () => {
             await buildSiteWithFragments(
                 'ignore:\n  layout-missing: [/pages/de/references, ../x, pages/en/references]\n' +
-                '  layout-unresolved: pages\n'
+                '  layout-unresolved: pages\n',
             )
             const results = validateSite({ cwd })
             const invalid = results.filter((r) => r.rule === 'config-invalid')
@@ -362,7 +362,7 @@ describe('validateSite', () => {
             await fs.writeFile(path.join(cwd, 'pages', 'intro.md'), stack())
             await fs.writeFile(
                 path.join(cwd, 'pages', 'draft.md'),
-                '---\ntitle: Draft\n---\n'
+                '---\ntitle: Draft\n---\n',
             )
             const results = validateSite({ cwd })
             expect(results).toEqual([{
@@ -383,7 +383,7 @@ describe('validateSite', () => {
             await buildValidSite()
             await fs.writeFile(
                 path.join(cwd, 'pages', 'intro.md'),
-                stack('layout: pages/missing.pug\n')
+                stack('layout: pages/missing.pug\n'),
             )
             const unresolved = validateSite({ cwd })
             expect(unresolved.map((r) => [r.rule, r.file])).toEqual([
@@ -392,11 +392,11 @@ describe('validateSite', () => {
 
             await fs.writeFile(
                 path.join(cwd, 'pages', 'intro.md'),
-                stack('layout: pages/section.pug\n')
+                stack('layout: pages/section.pug\n'),
             )
             await fs.writeFile(
                 path.join(cwd, 'theme', 'views', 'pages', 'section.pug'),
-                'include ../partials/missing\n'
+                'include ../partials/missing\n',
             )
             const include = validateSite({ cwd })
             expect(include.map((r) => [r.rule, r.file])).toEqual([
@@ -409,7 +409,7 @@ describe('validateSite', () => {
             for (const name of ['a', 'b']) {
                 await fs.writeFile(
                     path.join(cwd, 'pages', `${name}.md`),
-                    stack('layout: layouts/layout.pug\n')
+                    stack('layout: layouts/layout.pug\n'),
                 )
             }
             await fs.writeFile(path.join(cwd, 'pages', 'draft.md'), '---\ntitle: x\n---\n')
@@ -423,13 +423,13 @@ describe('validateSite', () => {
                 await buildValidSite()
                 await fs.writeFile(
                     path.join(cwd, 'pages', 'intro.md'),
-                    `---\ntype: "${type}"\n---\n`
+                    `---\ntype: "${type}"\n---\n`,
                 )
                 expect(
                     validateSite({ cwd }).filter((r) => r.rule === 'layout-missing')
-                        .map((r) => r.file)
+                        .map((r) => r.file),
                 ).toEqual(['pages/intro.md'])
-            }
+            },
         )
     })
 
@@ -485,7 +485,7 @@ describe('validateSite', () => {
             await buildValidSite()
             await fs.writeFile(
                 path.join(cwd, 'config', 'validate.yaml'),
-                'ignore:\n  date-invalid: [pages/post.md]\n'
+                'ignore:\n  date-invalid: [pages/post.md]\n',
             )
             await fs.writeFile(path.join(cwd, 'pages', 'post.md'), page('date: someday\n'))
             expect(validateSite({ cwd })).toEqual([])
@@ -496,7 +496,8 @@ describe('validateSite', () => {
         // Every source-pass message says what to do: right after the ` — `
         // that ends the "what", or after a later `; `, an imperative from this
         // list starts the fix. A bare "x is wrong" message fails this.
-        const FIX = / — (?:.*?; )?(?:add|create|fix|quote|delete|remove|use|write|put|list|set|run|install|update|point)\b/
+        const VERBS = 'add|create|fix|quote|delete|remove|use|write|put|list|set|run|install|update|point'
+        const FIX = new RegExp(` — (?:.*?; )?(?:${VERBS})\\b`)
 
         const write = async (rel, content) => {
             const abs = path.join(cwd, rel)
@@ -582,14 +583,14 @@ describe('validateSite', () => {
             await write('config/app.yaml', 'name: Test\ntheme: ./missing-theme\n')
             const local = validateSite({ cwd }).find((r) => r.rule === 'theme-unresolved')
             expect(local.message).toContain(
-                'has no views/ folder — point `theme:` in config/app.yaml'
+                'has no views/ folder — point `theme:` in config/app.yaml',
             )
             expect(dashes(local.message)).toBe(1)
 
             await write('config/app.yaml', 'name: Test\ntheme: no-such-theme-xyz\n')
             const pkg = validateSite({ cwd }).find((r) => r.rule === 'theme-unresolved')
             expect(pkg.message).toContain(
-                'run `npm install @nera-static/theme-no-such-theme-xyz`'
+                'run `npm install @nera-static/theme-no-such-theme-xyz`',
             )
             expect(dashes(pkg.message)).toBe(1)
         })
@@ -602,7 +603,7 @@ describe('validateSite', () => {
             expect(finding.message).toContain('add `layout: pages/default.pug` to its frontmatter')
             expect(finding.message).toContain('(a template in theme/views)')
             expect(finding.message).toContain(
-                '`ignore: { layout-missing: [pages/draft.md] }` to config/validate.yaml'
+                '`ignore: { layout-missing: [pages/draft.md] }` to config/validate.yaml',
             )
         })
 
@@ -621,7 +622,7 @@ describe('validateSite', () => {
             const plain = validateSite({ cwd }).find((r) => r.rule === 'layout-unresolved')
             expect(plain.message).toContain(
                 'layout "pages/missing.pug" not found in views — looked for ' +
-                'theme/views/pages/missing.pug; create it, or fix `layout`'
+                'theme/views/pages/missing.pug; create it, or fix `layout`',
             )
 
             await addTheme()
@@ -630,7 +631,7 @@ describe('validateSite', () => {
             expect(themed.message).toContain('not found in views or theme')
             expect(themed.message).toContain(
                 'looked for theme/views/pages/missing.pug, my-theme/views/pages/missing.pug; ' +
-                'create theme/views/pages/missing.pug'
+                'create theme/views/pages/missing.pug',
             )
         })
 
@@ -642,7 +643,7 @@ describe('validateSite', () => {
             const existing = validateSite({ cwd }).find((r) => r.rule === 'layout-unresolved')
             expect(existing.message).toContain(
                 'looked for theme/views/pages/default; add the extension, ' +
-                '`layout: pages/default.pug`, since the build does not append `.pug` to a layout'
+                '`layout: pages/default.pug`, since the build does not append `.pug` to a layout',
             )
             expect(existing.message).not.toContain('and create')
 
@@ -658,10 +659,10 @@ describe('validateSite', () => {
             await write('theme/views/layouts/layout.pug', 'html\n  head\n    include ../partials/missing.pug\n')
             const results = validateSite({ cwd })
             expect(results.find((r) => r.rule === 'layout-unresolved').message).toContain(
-                'looked for theme/views/pages/missing.pug; create it'
+                'looked for theme/views/pages/missing.pug; create it',
             )
             expect(results.find((r) => r.rule === 'include-unresolved').message).toContain(
-                'looked for theme/views/partials/missing.pug; create it'
+                'looked for theme/views/partials/missing.pug; create it',
             )
         })
 
@@ -671,7 +672,7 @@ describe('validateSite', () => {
             const plain = validateSite({ cwd }).find((r) => r.rule === 'include-unresolved')
             expect(plain.message).toContain(
                 'include/extends target "../partials/missing.pug" does not resolve — ' +
-                'looked for theme/views/partials/missing.pug; create it, or fix the path'
+                'looked for theme/views/partials/missing.pug; create it, or fix the path',
             )
 
             await addTheme()
@@ -680,7 +681,7 @@ describe('validateSite', () => {
             expect(themed.message).toContain('does not resolve')
             expect(themed.message).toContain(
                 'looked for theme/views/partials/missing.pug, my-theme/views/partials/missing.pug; ' +
-                'create theme/views/partials/missing.pug'
+                'create theme/views/partials/missing.pug',
             )
             expect(themed.message).toContain('a leading `/` starts at theme/views')
         })
@@ -700,7 +701,7 @@ describe('validateSite', () => {
             await write('config/validate.yaml', 'ignore: [pages]\n')
             const [notMap] = validateSite({ cwd }).filter((r) => r.rule === 'config-invalid')
             expect(notMap.message).toContain(
-                'write it as `ignore: { layout-missing: [pages/drafts] }`'
+                'write it as `ignore: { layout-missing: [pages/drafts] }`',
             )
 
             await write('config/validate.yaml', 'ignore:\n  a11y-h1: public/tags\n')

@@ -1,5 +1,5 @@
-import fssync from 'fs'
-import path from 'path'
+import fssync from 'node:fs'
+import path from 'node:path'
 import YAML, { LineCounter, isMap, isScalar, isSeq } from 'yaml'
 import { frontmatterKeyLine } from './frontmatter.js'
 import { yamlParseMessage } from './config.js'
@@ -64,7 +64,7 @@ function readFrontmatterKey(cwd, configFolder) {
 export function createPageDataContext(model, cwd) {
     const folder = model.appConfig?.folders?.data
     const dataFolder = path.resolve(
-        cwd, isName(folder) ? folder.trim() : DEFAULT_DATA_FOLDER
+        cwd, isName(folder) ? folder.trim() : DEFAULT_DATA_FOLDER,
     )
     const lang = model.appConfig?.lang
     return {
@@ -277,7 +277,7 @@ function loadDataFile(context, base, findings) {
             message: yamlParseMessage(
                 `invalid YAML in a data file named in \`${context.key}\` ` +
                 '(every page that names it builds without its data)',
-                result.message
+                result.message,
             ),
         })
     } else if (result.reason === 'unreadable') {

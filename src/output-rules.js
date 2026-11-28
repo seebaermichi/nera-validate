@@ -34,22 +34,22 @@ function isFocusable(el) {
     const tabindex = el.attribs.tabindex
     if (tabindex != null && Number(tabindex) < 0) return false
     switch (el.name) {
-    case 'a':
-    case 'area':
-        return 'href' in el.attribs
-    case 'input':
-        return attr(el, 'type').toLowerCase() !== 'hidden'
-    case 'button':
-    case 'select':
-    case 'textarea':
-    case 'iframe':
-    case 'summary':
-        return true
-    case 'audio':
-    case 'video':
-        return 'controls' in el.attribs
-    default:
-        return tabindex != null
+        case 'a':
+        case 'area':
+            return 'href' in el.attribs
+        case 'input':
+            return attr(el, 'type').toLowerCase() !== 'hidden'
+        case 'button':
+        case 'select':
+        case 'textarea':
+        case 'iframe':
+        case 'summary':
+            return true
+        case 'audio':
+        case 'video':
+            return 'controls' in el.attribs
+        default:
+            return tabindex != null
     }
 }
 
@@ -182,8 +182,8 @@ const ALLOW_HOST =
     'list the host under `privacy.allowed_hosts` in config/validate.yaml once ' +
     'it is accounted for'
 
-// Elements plugin-consent can hold back until the visitor agrees (its
-// ROADMAP, "Markup contract"): `<source>`/`<track>` only inside gated media.
+// Elements plugin-consent can hold back until the visitor agrees (the markup
+// contract in its README): `<source>`/`<track>` only inside gated media.
 // `img`, `picture > source`, `link` and CSS are not gated by design.
 const GATEABLE = ['script', 'iframe', 'embed', 'object', 'video', 'audio']
 const isGateable = (el) => GATEABLE.includes(el.name) ||
@@ -545,9 +545,9 @@ function jsonLdFinding(code) {
     }
 }
 
-// The rule catalogue for `validateOutput` (ROADMAP-compliance.md). Each rule
-// gets one parsed page and returns `{ line, message }` hits; the caller adds
-// file, source and the configured severity. Rule ids are stable once released —
+// The rule catalogue for `validateOutput`. Each rule gets one parsed page and
+// returns `{ line, message }` hits; the caller adds file, source and the
+// configured severity. Rule ids are stable once released —
 // the platform keys on them — and `level` is the default when
 // config/validate.yaml says nothing (`warning`, or `off` for opt-in rules).
 // A page rule also gets `url` (the output file's site path) and `site` (own
@@ -665,7 +665,7 @@ export const OUTPUT_RULES = [
         level: 'warning',
         check({ document, lineOf }) {
             const labelled = new Set(
-                all(document, named('label')).map((l) => attr(l, 'for')).filter(Boolean)
+                all(document, named('label')).map((l) => attr(l, 'for')).filter(Boolean),
             )
             const exempt = ['hidden', 'submit', 'button', 'reset', 'image']
             return all(document, (el) =>
@@ -674,7 +674,7 @@ export const OUTPUT_RULES = [
                 !attr(el, 'aria-label') &&
                 !attr(el, 'aria-labelledby') &&
                 !(attr(el, 'id') && labelled.has(attr(el, 'id'))) &&
-                !closest(el, named('label'))
+                !closest(el, named('label')),
             ).map((field) => ({
                 line: lineOf(field),
                 message:
@@ -709,7 +709,7 @@ export const OUTPUT_RULES = [
         level: 'warning',
         check({ document, lineOf }) {
             const mains = all(document, (el) =>
-                el.name === 'main' || attr(el, 'role') === 'main'
+                el.name === 'main' || attr(el, 'role') === 'main',
             )
             if (mains.length === 1) return []
             if (mains.length === 0) {
@@ -820,7 +820,7 @@ export const OUTPUT_RULES = [
                 attr(meta, 'content').split(/[,;]/).map((pair) => {
                     const [key, value = ''] = pair.split('=')
                     return [key.trim().toLowerCase(), value.trim().toLowerCase()]
-                })
+                }),
             )
             const blocked = []
             if (['no', '0', 'false'].includes(settings['user-scalable'])) {
@@ -847,7 +847,7 @@ export const OUTPUT_RULES = [
                 el.attribs.lang != null && primary(el.attribs.lang) === hreflang
             return all(document, (el) =>
                 el.name === 'a' && attr(el, 'hreflang') &&
-                attr(el, 'hreflang').toLowerCase() !== 'x-default'
+                attr(el, 'hreflang').toLowerCase() !== 'x-default',
             ).filter((a) => {
                 const hreflang = primary(a.attribs.hreflang)
                 // The language the link text is read in: its own `lang`, the
@@ -872,7 +872,7 @@ export const OUTPUT_RULES = [
         level: 'off',
         check({ document, lineOf }) {
             return all(document, (el) =>
-                el.name === 'a' && attr(el, 'target').toLowerCase() === '_blank'
+                el.name === 'a' && attr(el, 'target').toLowerCase() === '_blank',
             ).map((a) => ({
                 line: lineOf(a),
                 message:
@@ -913,7 +913,7 @@ export const OUTPUT_RULES = [
             return thirdPartyHits(
                 resources(document).map(({ el, url }) =>
                     ({ url, line: lineOf(el), gateable: isGateable(el) })),
-                site
+                site,
             )
         },
         checkCss({ text, site }) {
@@ -927,7 +927,7 @@ export const OUTPUT_RULES = [
             uses.sort((a, b) => a.offset - b.offset)
             return thirdPartyHits(
                 uses.map(({ url, offset }) => ({ url, line: lineAt(css, offset) })),
-                site
+                site,
             )
         },
     },

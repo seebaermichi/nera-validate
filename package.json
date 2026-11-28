@@ -2,25 +2,26 @@
     "name": "@nera-static/validate",
     "version": "1.9.0",
     "description": "Validate a Nera site the way the build sees it — layouts and includes resolve (theme-aware), YAML parses, required frontmatter present — with structured results shared by the CLI and the Nera Pro platform",
-    "type": "module",
     "main": "./index.js",
+    "type": "module",
     "exports": {
         ".": "./index.js"
     },
     "bin": {
         "nera-validate": "bin/nera-validate.js"
     },
+    "scripts": {
+        "lint": "nera-stan",
+        "test": "vitest run",
+        "test:watch": "vitest",
+        "prepare": "husky"
+    },
     "files": [
         "index.js",
         "src",
-        "bin"
+        "bin",
+        "CHANGELOG.md"
     ],
-    "scripts": {
-        "lint": "eslint .",
-        "lint:fix": "eslint . --fix",
-        "test": "vitest",
-        "prepare": "husky"
-    },
     "keywords": [
         "nera",
         "static-site-generator",
@@ -39,21 +40,29 @@
         "url": "https://github.com/seebaermichi/nera-validate/issues"
     },
     "homepage": "https://github.com/seebaermichi/nera-validate#readme",
-    "engines": {
-        "node": ">=22.12.0"
-    },
     "publishConfig": {
         "access": "public"
     },
+    "engines": {
+        "node": ">=22.12.0"
+    },
     "dependencies": {
         "@nera-static/core": "^4.18.1",
+        "@nera-static/plugin-utils": "^1.9.0",
         "domutils": "^4.0.2",
         "htmlparser2": "^12.0.0",
         "yaml": "^2.4.1"
     },
     "devDependencies": {
-        "eslint": "^10.8.0",
+        "@nera-static/stan": "^1.1.0",
+        "@nera-static/test-utils": "^1.0.2",
         "husky": "^9.1.7",
         "vitest": "^5.0.3"
+    },
+    "nera-stan": {
+        "skip": {
+            "nera/no-local-helper": "temporary: the local helper copies move to @nera-static/plugin-utils in the next commits of this migration",
+            "nera/test-helpers": "temporary: the tests move to @nera-static/test-utils in the last commit of this migration"
+        }
     }
 }

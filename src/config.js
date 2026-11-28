@@ -1,5 +1,5 @@
-import fssync from 'fs'
-import path from 'path'
+import fssync from 'node:fs'
+import path from 'node:path'
 import YAML from 'yaml'
 
 const rel = (cwd, abs) => path.relative(cwd, abs).split(path.sep).join('/')

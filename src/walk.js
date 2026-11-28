@@ -1,5 +1,5 @@
-import fssync from 'fs'
-import path from 'path'
+import fssync from 'node:fs'
+import path from 'node:path'
 
 // Recursively collect files with the given extension under a directory
 // (absolute paths). A missing directory yields an empty list.

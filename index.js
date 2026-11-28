@@ -1,5 +1,5 @@
-import fssync from 'fs'
-import path from 'path'
+import fssync from 'node:fs'
+import path from 'node:path'
 import YAML from 'yaml'
 import { resolveSiteModel, resolveEntry } from '@nera-static/core'
 import { extractFrontmatter, frontmatterKeyLine } from './src/frontmatter.js'
@@ -182,7 +182,7 @@ export function validateSite({ cwd = process.cwd() } = {}) {
             severity: 'error',
             rule: 'yaml-parse',
             message: yamlParseMessage(
-                'config could not be parsed', model.appConfigError
+                'config could not be parsed', model.appConfigError,
             ),
         })
     }
@@ -202,7 +202,7 @@ export function validateSite({ cwd = process.cwd() } = {}) {
 
     const configFindings = []
     const { config, file } = readValidateYaml(
-        cwd, model.folders.config, configFindings
+        cwd, model.folders.config, configFindings,
     )
 
     const pagesDir = path.resolve(cwd, model.folders.pages)
@@ -230,7 +230,7 @@ export function validateSite({ cwd = process.cwd() } = {}) {
                     severity: 'error',
                     rule: 'yaml-parse',
                     message: yamlParseMessage(
-                        'frontmatter YAML', err.message, fm.startLine - 1
+                        'frontmatter YAML', err.message, fm.startLine - 1,
                     ),
                 })
                 continue

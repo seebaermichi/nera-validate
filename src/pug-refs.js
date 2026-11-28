@@ -1,5 +1,5 @@
-import fssync from 'fs'
-import path from 'path'
+import fssync from 'node:fs'
+import path from 'node:path'
 import { makeLayeredResolver } from '@nera-static/core'
 
 const rel = (cwd, abs) => path.relative(cwd, abs).split(path.sep).join('/')
@@ -14,7 +14,7 @@ const withPugExtension = (target) =>
 // first existing file, or the site's own path when none exists.
 const layered = (rawTarget, sourceFile, roots) =>
     makeLayeredResolver(roots)(
-        withPugExtension(rawTarget), sourceFile, { basedir: roots[0] }
+        withPugExtension(rawTarget), sourceFile, { basedir: roots[0] },
     )
 
 // Resolve a pug `include`/`extends` target the way the build does. Returns the
