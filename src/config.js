@@ -1,6 +1,7 @@
 import fssync from 'node:fs'
 import path from 'node:path'
 import YAML from 'yaml'
+import { isPlainObject, isText } from '@nera-static/plugin-utils/values'
 
 const rel = (cwd, abs) => path.relative(cwd, abs).split(path.sep).join('/')
 
@@ -13,9 +14,6 @@ export const invalid = (file, message) => ({
     rule: 'config-invalid',
     message,
 })
-
-export const isMapping = (v) =>
-    v != null && typeof v === 'object' && !Array.isArray(v)
 
 // A `yaml-parse` message: what the parser says and how to fix it. Only the
 // parser's first line is kept (the rest is a code frame), without its trailing
@@ -40,7 +38,7 @@ export function readValidateYaml(cwd, configFolder, findings) {
     if (!fssync.existsSync(abs)) return { config: {}, file }
     try {
         const config = YAML.parse(fssync.readFileSync(abs, 'utf-8')) || {}
-        return { config: isMapping(config) ? config : {}, file }
+        return { config: isPlainObject(config) ? config : {}, file }
     } catch (err) {
         findings.push({
             file,
@@ -62,7 +60,7 @@ export function readIgnore(config, file, findings) {
     const ignore = new Map()
     const value = config.ignore
     if (value == null) return ignore
-    if (!isMapping(value)) {
+    if (!isPlainObject(value)) {
         findings.push(invalid(file,
             'ignore must map rule ids to lists of paths — write it as ' +
             '`ignore: { layout-missing: [pages/drafts] }`; ignoring it'))
@@ -77,7 +75,7 @@ export function readIgnore(config, file, findings) {
         }
         const patterns = []
         for (const p of paths) {
-            const usable = typeof p === 'string' && p.trim() !== '' &&
+            const usable = isText(p) &&
                 !p.startsWith('/') && !p.split('/').includes('..')
             if (!usable) {
                 findings.push(invalid(file,

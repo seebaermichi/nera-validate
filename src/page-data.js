@@ -1,6 +1,11 @@
 import fssync from 'node:fs'
 import path from 'node:path'
 import YAML, { LineCounter, isMap, isScalar, isSeq } from 'yaml'
+import { loadPluginConfig } from '@nera-static/plugin-utils/config'
+import { escapeRegExp } from '@nera-static/plugin-utils/html'
+import { isLanguageMap, siteLanguages } from '@nera-static/plugin-utils/lang'
+import { isInside } from '@nera-static/plugin-utils/urls'
+import { isPlainObject, isText, textOr } from '@nera-static/plugin-utils/values'
 import { frontmatterKeyLine } from './frontmatter.js'
 import { yamlParseMessage } from './config.js'
 
@@ -8,9 +13,9 @@ import { yamlParseMessage } from './config.js'
 // (@nera-static/plugin-page-data). The plugin only warns at build time, so a
 // typo ships a page without its data and exit code 0. Its rules are mirrored
 // here, not imported — the plugin is no dependency of the validator — from
-// `nera-plugin-page-data/src/{config,load,lang}.js`: the same name check,
-// `.yaml` tried before `.yml`, the same settings and fallbacks, the same test
-// for a language map.
+// `nera-plugin-page-data/src/{config,load}.js`: the same name check, `.yaml`
+// tried before `.yml`, the same settings and fallbacks. The languages and the
+// language-map test are plugin-utils' (`/lang`), which the plugin uses too.
 
 export const DEFAULT_DATA_FOLDER = 'data'
 export const DEFAULT_FRONTMATTER_KEY = 'page_data'
@@ -18,38 +23,21 @@ export const EXTENSIONS = ['.yaml', '.yml']
 
 const rel = (cwd, abs) => path.relative(cwd, abs).split(path.sep).join('/')
 
-const isPlainObject = (value) =>
-    value !== null && typeof value === 'object' && !Array.isArray(value)
-
-// A plain object as YAML produces it — not a class instance such as a `Date`
-// or a `Map` — as the plugin's `src/lang.js` tests it.
-const isPlainData = (value) => {
-    if (value === null || typeof value !== 'object') return false
-    const prototype = Object.getPrototypeOf(value)
-    return prototype === Object.prototype || prototype === null
-}
-
-const isName = (value) => typeof value === 'string' && value.trim() !== ''
-
 const show = (value) => JSON.stringify(value) ?? String(value)
 
-// `frontmatterKeyLine` builds a RegExp from the key; a configured key is the
-// author's text, so its special characters are escaped.
-const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-
-// The plugin's `frontmatter_key` from `<config folder>/page-data.yaml`, or the
-// default when the file is missing, does not parse or holds no usable key. An
-// invalid value is no finding here: the plugin warns about it at build.
+// The plugin's `frontmatter_key` from `<config folder>/page-data.yaml`, read
+// with the plugin's own loader (`loadPluginConfig`), or the default when the
+// file is missing, holds only comments, does not parse or holds no usable key.
+// An invalid value is no finding here: the plugin warns about it at build.
 function readFrontmatterKey(cwd, configFolder) {
-    const abs = path.resolve(cwd, configFolder, 'page-data.yaml')
     let config
     try {
-        config = YAML.parse(fssync.readFileSync(abs, 'utf-8'))
+        config = loadPluginConfig('page-data', { cwd, app: { folders: { config: configFolder } } })
     } catch {
         return DEFAULT_FRONTMATTER_KEY
     }
     const key = isPlainObject(config) ? config.frontmatter_key : undefined
-    return isName(key) ? key.trim() : DEFAULT_FRONTMATTER_KEY
+    return textOr(key, DEFAULT_FRONTMATTER_KEY)
 }
 
 /**
@@ -63,9 +51,7 @@ function readFrontmatterKey(cwd, configFolder) {
  */
 export function createPageDataContext(model, cwd) {
     const folder = model.appConfig?.folders?.data
-    const dataFolder = path.resolve(
-        cwd, isName(folder) ? folder.trim() : DEFAULT_DATA_FOLDER,
-    )
+    const dataFolder = path.resolve(cwd, textOr(folder, DEFAULT_DATA_FOLDER))
     const lang = model.appConfig?.lang
     return {
         cwd,
@@ -73,41 +59,9 @@ export function createPageDataContext(model, cwd) {
         dataFolder,
         folderLabel: rel(cwd, dataFolder) || '.',
         languages: siteLanguages(model.appConfig),
-        fallback: isName(lang) ? lang.trim() : '',
+        fallback: textOr(lang, ''),
         cache: new Map(),
     }
-}
-
-/**
- * The languages of a site: `app.lang` plus the keys of `app.translations`,
- * as the plugin's `siteLanguages` collects them.
- *
- * @param {object} [appConfig] the parsed `config/app.yaml`
- * @returns {Set<string>}
- */
-export function siteLanguages(appConfig) {
-    const languages = new Set()
-    if (isName(appConfig?.lang)) languages.add(appConfig.lang.trim())
-    if (isPlainData(appConfig?.translations)) {
-        for (const key of Object.keys(appConfig.translations)) {
-            if (isName(key)) languages.add(key.trim())
-        }
-    }
-    return languages
-}
-
-/**
- * Whether a value is a language map: a non-empty plain object whose keys are
- * all languages of the site. Mirrors the plugin's `isLanguageMap`.
- *
- * @param {unknown} value
- * @param {Set<string>} languages
- * @returns {boolean}
- */
-export function isLanguageMap(value, languages) {
-    if (!isPlainData(value)) return false
-    const keys = Object.keys(value)
-    return keys.length > 0 && keys.every((key) => languages.has(key))
 }
 
 // `null` counts as missing: `de:` with no value is an untranslated field.
@@ -180,7 +134,7 @@ export function collectLanguageFindings(context, base, result, findings) {
             node.forEach((item, i) => walk(item, `${at}[]`, [...steps, i]))
             return
         }
-        if (!isPlainData(node)) return
+        if (!isPlainObject(node)) return
         if (isLanguageMap(node, languages)) {
             for (const lang of languages) {
                 if (hasValue(node, lang) || reported.has(`${at}\0${lang}`)) continue
@@ -224,10 +178,7 @@ export function resolveDataName(dataFolder, name) {
     if (path.isAbsolute(trimmed) || path.win32.isAbsolute(trimmed)) return null
     if (trimmed.split(/[\\/]/).includes('..')) return null
     const base = path.resolve(dataFolder, trimmed)
-    const relative = path.relative(dataFolder, base)
-    const outside = relative === '..' || relative.startsWith(`..${path.sep}`)
-    if (relative === '' || outside || path.isAbsolute(relative)) return null
-    return base
+    return isInside(dataFolder, base, { self: false }) ? base : null
 }
 
 // Read and parse the data file at `base` (`.yaml`, else `.yml`), as the
@@ -334,7 +285,7 @@ export function collectPageDataFindings(meta, raw, file, context, findings) {
     const done = new Set()
 
     for (const entry of namesOf(meta[context.key], page)) {
-        if (!isName(entry)) {
+        if (!isText(entry)) {
             page.report('page-data-type',
                 `\`${page.key}\` entry ${show(entry)} is not a data file ` +
                 `name — write a name such as \`themes\` for ${page.folder}/` +

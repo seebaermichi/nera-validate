@@ -4,12 +4,13 @@ import YAML from 'yaml'
 import { resolveSiteModel } from '@nera-static/core'
 import { splitFrontmatter } from '@nera-static/plugin-utils/frontmatter'
 import { walkFiles } from '@nera-static/plugin-utils/files'
+import { resolveOrigin } from '@nera-static/plugin-utils/urls'
+import { isPlainObject } from '@nera-static/plugin-utils/values'
 import { PAGE_YAML_OPTIONS } from './frontmatter.js'
 import { parseHtml } from './html.js'
 import { OUTPUT_RULES, findLegalPages } from './output-rules.js'
 import {
     invalid,
-    isMapping,
     readValidateYaml,
     readIgnore,
     isIgnored,
@@ -30,7 +31,7 @@ const LEGAL_EXAMPLE = { imprint: '/de/impressum.html', privacy: '/de/datenschutz
 function readLegalPaths(config, kind, file, findings) {
     const value = config.legal?.[kind]
     if (value == null) return {}
-    if (!isMapping(value)) {
+    if (!isPlainObject(value)) {
         findings.push(invalid(file,
             `legal.${kind} must map languages to paths — write it as ` +
             `\`${kind}: { de: ${LEGAL_EXAMPLE[kind]} }\`; ignoring it`))
@@ -90,14 +91,14 @@ function loadConfig(cwd, configFolder, findings) {
         levels[id] = level
     }
 
-    if (config.legal != null && !isMapping(config.legal)) {
+    if (config.legal != null && !isPlainObject(config.legal)) {
         findings.push(invalid(file,
             'legal must be a mapping with `imprint` and `privacy` — put ' +
             '`imprint:` and `privacy:` under it, each mapping languages to ' +
             'paths; ignoring it'))
         config.legal = {}
     }
-    if (config.privacy != null && !isMapping(config.privacy)) {
+    if (config.privacy != null && !isPlainObject(config.privacy)) {
         findings.push(invalid(file,
             'privacy must be a mapping with `allowed_hosts` — put ' +
             '`allowed_hosts:` under it, a list of host names; ignoring it'))
@@ -115,19 +116,19 @@ function loadConfig(cwd, configFolder, findings) {
     }
 }
 
-// The site's own host, resolved the way plugin-canonical-links resolves its
-// origin: `origin` in config/app.yaml, else `app_origin` in
-// config/canonical-links.yaml. Null when neither is set or parses — then only
-// relative URLs count as the site's own.
+// The site's own host, resolved with plugin-utils' `resolveOrigin`, the way
+// plugin-canonical-links resolves its origin: `origin` in config/app.yaml, else
+// `app_origin` in config/canonical-links.yaml. Null when neither is set or the
+// file does not parse — then only relative URLs count as the site's own.
 function ownHost(cwd, model) {
-    let origin = model.appConfig.origin
-    if (!origin) {
-        const abs = path.resolve(cwd, model.folders.config, 'canonical-links.yaml')
-        try {
-            origin = YAML.parse(fssync.readFileSync(abs, 'utf-8'))?.app_origin
-        } catch {
-            // missing or broken: that file is the plugin's to report
-        }
+    let origin
+    try {
+        origin = resolveOrigin({
+            cwd,
+            app: { origin: model.appConfig.origin, folders: { config: model.folders.config } },
+        })
+    } catch {
+        return null // a broken canonical-links.yaml is the plugin's to report
     }
     try {
         return new URL(origin).hostname.toLowerCase() || null

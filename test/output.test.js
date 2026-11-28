@@ -584,6 +584,19 @@ describe('validateOutput', () => {
                 expect(hit.message).toMatch(/^loads nera\.js\.org/)
             })
 
+            it('reads app_origin with a trailing slash; a broken canonical-links.yaml means no origin', async () => {
+                await buildSite()
+                await write('config/canonical-links.yaml', 'app_origin: https://x.example/\n')
+                await write('public/index.html', doc({
+                    head: ['<title>T</title>', '<link rel="icon" href="https://x.example/favicon.svg">'],
+                }))
+                expect(thirdParty()).toEqual([])
+
+                await write('config/canonical-links.yaml', 'app_origin: [https://x.example\n')
+                const [hit] = thirdParty()
+                expect(hit.message).toMatch(/^loads x\.example/)
+            })
+
             it('without an origin, counts every absolute URL as third-party', async () => {
                 const [hit] = await check('privacy-third-party', doc({
                     head: ['<title>T</title>', '<link rel="icon" href="https://example.com/favicon.svg">'],

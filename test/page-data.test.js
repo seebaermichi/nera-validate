@@ -191,6 +191,14 @@ describe('page_data references', () => {
         expect(pageDataFindings()).toHaveLength(1)
     })
 
+    it('keeps the default key for a comment-only or broken config/page-data.yaml', async () => {
+        await page('one', 'page_data: themez')
+        await write('config/page-data.yaml', '# frontmatter_key: sources\n')
+        expect(pageDataFindings()).toHaveLength(1)
+        await write('config/page-data.yaml', 'frontmatter_key: [sources\n')
+        expect(pageDataFindings()).toHaveLength(1)
+    })
+
     it('honours ignore: for each rule', async () => {
         await write('data/broken.yaml', 'a: [1, 2\n')
         await page('one', 'page_data: [themez, 4, broken]')

@@ -1,6 +1,7 @@
 import fssync from 'node:fs'
 import path from 'node:path'
 import { makeLayeredResolver } from '@nera-static/core'
+import { isInside } from '@nera-static/plugin-utils/urls'
 
 const rel = (cwd, abs) => path.relative(cwd, abs).split(path.sep).join('/')
 
@@ -30,10 +31,7 @@ export function resolveTarget(rawTarget, sourceFile, roots) {
 // site's copy is the one to create.
 function unresolvedMessage(rawTarget, sourceFile, roots, cwd) {
     const resolved = layered(rawTarget, sourceFile, roots)
-    const root = roots.find((r) => {
-        const inside = path.relative(r, resolved)
-        return !inside.startsWith('..') && !path.isAbsolute(inside)
-    })
+    const root = roots.find((r) => isInside(r, resolved))
     // A Set: a theme whose views are the site's own would list a path twice.
     const looked = root
         ? [...new Set(roots.map((r) => path.join(r, path.relative(root, resolved))))]

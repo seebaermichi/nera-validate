@@ -1,4 +1,5 @@
 import { findAll, findOne, textContent } from 'domutils'
+import { isPlainObject } from '@nera-static/plugin-utils/values'
 
 const all = (document, test) => findAll(test, document.children)
 const named = (...names) => (el) => names.includes(el.name)
@@ -475,8 +476,7 @@ const isJsonLd = (el) =>
     el.name === 'script' && attr(el, 'type').toLowerCase() === 'application/ld+json'
 
 const hasContext = (node) =>
-    node !== null && typeof node === 'object' && !Array.isArray(node) &&
-    node['@context'] != null && node['@context'] !== ''
+    isPlainObject(node) && node['@context'] != null && node['@context'] !== ''
 
 const CONTEXT = '`"@context": "https://schema.org"`'
 const addContext = `add ${CONTEXT}`
