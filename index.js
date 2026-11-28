@@ -2,14 +2,17 @@ import fssync from 'node:fs'
 import path from 'node:path'
 import YAML from 'yaml'
 import { resolveSiteModel, resolveEntry } from '@nera-static/core'
-import { extractFrontmatter, frontmatterKeyLine } from './src/frontmatter.js'
+import { splitFrontmatter } from '@nera-static/plugin-utils/frontmatter'
+import { walkFiles } from '@nera-static/plugin-utils/files'
+import {
+    FRONTMATTER_START_LINE, PAGE_YAML_OPTIONS, frontmatterKeyLine,
+} from './src/frontmatter.js'
 import { collectIncludeFindings } from './src/pug-refs.js'
 import {
     createPageDataContext,
     collectPageDataFindings,
 } from './src/page-data.js'
 import { formatResults, formatOutputResults, OUTPUT_NOTE } from './src/format.js'
-import { walkFiles } from './src/walk.js'
 import { validateOutput } from './src/output.js'
 import {
     readValidateYaml,
@@ -39,7 +42,7 @@ export const SCAFFOLD_MARKER = 'nera:scaffold-default'
 function collectShadowFindings(model, cwd, findings) {
     if (!model.theme) return
     const siteViews = model.roots[0]
-    for (const abs of walkFiles(siteViews, '.pug')) {
+    for (const abs of walkFiles(siteViews, { ext: '.pug', dotfiles: true })) {
         const relPath = path.relative(siteViews, abs)
         if (!fssync.existsSync(path.join(model.theme.viewsRoot, relPath))) {
             continue
@@ -214,23 +217,25 @@ export function validateSite({ cwd = process.cwd() } = {}) {
     const noLayout = []
     const pageData = createPageDataContext(model, cwd)
 
-    for (const abs of walkFiles(pagesDir, '.md')) {
+    // Pages are listed as core lists them: dot files and dot folders such as
+    // `pages/.drafts/` are skipped, because the build never renders them.
+    for (const abs of walkFiles(pagesDir, { ext: '.md' })) {
         const raw = fssync.readFileSync(abs, 'utf-8')
-        const fm = extractFrontmatter(raw)
+        const fm = splitFrontmatter(raw)
 
         let meta = {}
         if (fm) {
             try {
-                meta = YAML.parse(fm.text) || {}
+                meta = YAML.parse(fm.yamlText, PAGE_YAML_OPTIONS) || {}
             } catch (err) {
                 const errLine = err.linePos?.[0]?.line ?? 1
                 findings.push({
                     file: rel(cwd, abs),
-                    line: fm.startLine + errLine - 1,
+                    line: FRONTMATTER_START_LINE + errLine - 1,
                     severity: 'error',
                     rule: 'yaml-parse',
                     message: yamlParseMessage(
-                        'frontmatter YAML', err.message, fm.startLine - 1,
+                        'frontmatter YAML', err.message, FRONTMATTER_START_LINE - 1,
                     ),
                 })
                 continue

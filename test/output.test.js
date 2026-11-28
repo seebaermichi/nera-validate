@@ -1404,6 +1404,30 @@ describe('validateOutput', () => {
             expect(results).toHaveLength(1)
             expect(results[0].file).toBe('public/about.html')
         })
+
+        // The frontmatter is split and parsed as core reads it.
+        it.each([
+            ['CRLF line endings', '---\r\nlayout: x\r\nvalidate_ignore: [a11y-html-lang]\r\n---\r\n'],
+            ['a repeated key, the last one winning', '---\nvalidate_ignore: []\nvalidate_ignore: [a11y-html-lang]\n---\n'],
+            ['a << merge key', '---\nbase: &b\n  validate_ignore: [a11y-html-lang]\n<<: *b\n---\n'],
+            ['a fence that is never closed', '---\nlayout: x\nvalidate_ignore: [a11y-html-lang]\n'],
+        ])('reads validate_ignore from %s', async (_, frontmatter) => {
+            await buildSite()
+            await write('pages/index.md', frontmatter)
+            await write('public/index.html', page(''))
+            expect(validateOutput({ cwd })).toEqual([])
+        })
+
+        it('does not end the frontmatter at a ---- line', async () => {
+            await buildSite()
+            // Core reads no block it can parse here, so it ignores nothing.
+            await write(
+                'pages/index.md',
+                '---\nvalidate_ignore: [a11y-html-lang]\n----\n',
+            )
+            await write('public/index.html', page(''))
+            expect(validateOutput({ cwd }).map((r) => r.rule)).toEqual(['a11y-html-lang'])
+        })
     })
 
     describe('ignore', () => {

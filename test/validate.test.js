@@ -492,6 +492,95 @@ describe('validateSite', () => {
         })
     })
 
+    // The page is split and parsed as core reads it (splitFrontmatter and
+    // FRONTMATTER_OPTIONS from @nera-static/plugin-utils), so validate accepts
+    // what the build accepts and reports what the build would get wrong.
+    describe('frontmatter read like core', () => {
+        async function withPage(raw, name = 'post.md') {
+            await buildValidSite()
+            await fs.writeFile(path.join(cwd, 'pages', name), raw)
+            return validateSite({ cwd })
+        }
+
+        it('accepts a repeated key, the last value winning', async () => {
+            const results = await withPage(
+                '---\nlayout: pages/missing.pug\nlayout: pages/default.pug\n---\n# Post\n',
+            )
+            expect(results).toEqual([])
+        })
+
+        it('takes the layout from a << merge key', async () => {
+            const results = await withPage(
+                '---\nbase: &base\n  layout: pages/default.pug\n<<: *base\n---\n# Post\n',
+            )
+            expect(results).toEqual([])
+        })
+
+        it('reads a ---- line as YAML, not as the closing fence', async () => {
+            const results = await withPage(
+                '---\nlayout: pages/default.pug\n----\n# Post\n',
+            )
+            expect(results.map((r) => [r.rule, r.file, r.line])).toEqual([
+                ['yaml-parse', 'pages/post.md', 3],
+            ])
+        })
+
+        it('parses the rest of the file as YAML when the fence is never closed', async () => {
+            const results = await withPage('---\nlayout: pages/default.pug\ntitle: Post\n')
+            expect(results).toEqual([])
+        })
+
+        it('reads an empty block as frontmatter without keys', async () => {
+            const results = await withPage('---\n---\n# Post\n')
+            expect(results.map((r) => [r.rule, r.line])).toEqual([['layout-missing', 1]])
+        })
+
+        it('reads CRLF line endings, with file lines for the findings', async () => {
+            const results = await withPage(
+                '---\r\ntitle: Post\r\nlayout: pages/missing.pug\r\ndate: someday\r\n---\r\n# Post\r\n',
+            )
+            expect(results.map((r) => [r.rule, r.line])).toEqual([
+                ['date-invalid', 4],
+                ['layout-unresolved', 3],
+            ])
+        })
+
+        it('reports a YAML error in a CRLF page at its file line', async () => {
+            const results = await withPage(
+                '---\r\nlayout: pages/default.pug\r\ntitle: Note: read me\r\n---\r\n',
+            )
+            expect(results.map((r) => [r.rule, r.line])).toEqual([['yaml-parse', 3]])
+            expect(results[0].message).toContain('at line 3,')
+        })
+
+        it('reads a `--- ` line as YAML, not as the closing fence', async () => {
+            const results = await withPage(
+                '---\ntitle: Post\n--- \nlayout: pages/default.pug\n---\n',
+            )
+            // YAML reads `--- ` as the start of a second document, which a
+            // parse of one document rejects, as in the build.
+            expect(results.map((r) => r.rule)).toEqual(['yaml-parse'])
+        })
+
+        it('anchors a key behind an indented --- line inside a block scalar', async () => {
+            const results = await withPage(
+                '---\nintro: |\n  ---\nlayout: pages/missing.pug\n---\n',
+            )
+            expect(results.map((r) => [r.rule, r.line])).toEqual([['layout-unresolved', 4]])
+        })
+
+        it('skips dot folders such as pages/.drafts/, as core does', async () => {
+            await buildValidSite()
+            await fs.mkdir(path.join(cwd, 'pages', '.drafts'), { recursive: true })
+            await fs.writeFile(
+                path.join(cwd, 'pages', '.drafts', 'x.md'),
+                '---\ntitle: [unterminated\n---\n',
+            )
+            await fs.writeFile(path.join(cwd, 'pages', '.hidden.md'), '# no layout\n')
+            expect(validateSite({ cwd })).toEqual([])
+        })
+    })
+
     describe('messages', () => {
         // Every source-pass message says what to do: right after the ` — `
         // that ends the "what", or after a later `; `, an imperative from this

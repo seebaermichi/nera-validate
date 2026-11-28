@@ -2,10 +2,11 @@ import fssync from 'node:fs'
 import path from 'node:path'
 import YAML from 'yaml'
 import { resolveSiteModel } from '@nera-static/core'
-import { extractFrontmatter } from './frontmatter.js'
+import { splitFrontmatter } from '@nera-static/plugin-utils/frontmatter'
+import { walkFiles } from '@nera-static/plugin-utils/files'
+import { PAGE_YAML_OPTIONS } from './frontmatter.js'
 import { parseHtml } from './html.js'
 import { OUTPUT_RULES, findLegalPages } from './output-rules.js'
-import { walkFiles } from './walk.js'
 import {
     invalid,
     isMapping,
@@ -146,10 +147,10 @@ function sourcePage(outRel, pagesDir) {
 // The rule ids a page silences via `validate_ignore` in its frontmatter (a list
 // or a single id). Unparsable frontmatter is validateSite's to report.
 function ignoredRules(sourceAbs) {
-    const fm = extractFrontmatter(fssync.readFileSync(sourceAbs, 'utf-8'))
+    const fm = splitFrontmatter(fssync.readFileSync(sourceAbs, 'utf-8'))
     if (!fm) return []
     try {
-        const ignore = (YAML.parse(fm.text) || {}).validate_ignore
+        const ignore = (YAML.parse(fm.yamlText, PAGE_YAML_OPTIONS) || {}).validate_ignore
         return [].concat(ignore ?? []).map(String)
     } catch {
         return []
@@ -210,7 +211,7 @@ function collapse(findings) {
  */
 export function validateOutput({ cwd = process.cwd(), dir = 'public' } = {}) {
     const outDir = path.resolve(cwd, dir)
-    const htmlFiles = walkFiles(outDir, '.html').sort()
+    const htmlFiles = walkFiles(outDir, { ext: '.html', dotfiles: true }).sort()
     if (htmlFiles.length === 0) {
         throw new Error(
             `no built HTML in ${rel(cwd, outDir) || '.'}/ — run \`nera build\` first`,
@@ -276,7 +277,7 @@ export function validateOutput({ cwd = process.cwd(), dir = 'public' } = {}) {
     ]
     for (const [ext, handler] of textPasses) {
         const rules = activeRules.filter(handler)
-        const files = rules.length ? walkFiles(outDir, ext).sort() : []
+        const files = rules.length ? walkFiles(outDir, { ext, dotfiles: true }).sort() : []
         for (const abs of files) {
             const text = fssync.readFileSync(abs, 'utf-8')
             for (const rule of rules) {
