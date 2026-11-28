@@ -5,6 +5,33 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.10.0] - 2026-11-28
+
+### Changed
+
+-   Pages are read as `@nera-static/core` reads them: the frontmatter is split
+    with `splitFrontmatter` and parsed with `FRONTMATTER_OPTIONS` from
+    `@nera-static/plugin-utils` (without the timestamp tag, so `date-invalid`
+    still sees the text as written). A repeated key takes the last value and
+    `<<` merge keys work, as in the build; both were reported before.
+-   The pages folder is walked like core walks it: files and folders whose name
+    starts with a dot (`pages/.drafts/`) are no longer checked, since the build
+    never renders them, and symlinked folders are followed (with loop
+    protection) instead of skipped.
+-   The closing fence is a line that is exactly `---`, as in core. A `----`
+    line is YAML, not a fence. A `--- ` line (trailing space) now gives
+    `yaml-parse`, since YAML reads it as the start of a second document, as the
+    build does. A fence that is never closed parses the rest of the file as
+    YAML, as the build does, instead of counting as no frontmatter.
+-   `config/page-data.yaml` and `config/canonical-links.yaml` are read with the
+    shared plugin config loader, the parser and path rule the plugins use, and
+    the site's own host resolves with `resolveOrigin`, as in the plugins that
+    read `app_origin`. Generic helpers (value checks, site languages,
+    path containment, the file walk) come from `@nera-static/plugin-utils`
+    subpath exports instead of local copies; `@nera-static/plugin-utils`
+    `^1.9.0` is a new dependency.
+-   `CHANGELOG.md` ships in the package.
+
 ## [1.9.0] - 2026-11-27
 
 ### Added

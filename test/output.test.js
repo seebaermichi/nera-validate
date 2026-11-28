@@ -1,9 +1,7 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach } from 'vitest'
 import path from 'node:path'
-import fs from 'node:fs/promises'
-import os from 'node:os'
 import { spawnSync } from 'node:child_process'
-import { fileURLToPath } from 'node:url'
+import { tempDir, writeFiles } from '@nera-static/test-utils'
 import {
     validateOutput,
     hasErrors,
@@ -23,7 +21,7 @@ const legalFooter =
 // Clean for every default rule: a title, a skip link to one `<main>` with one
 // `<h1>`, and links to the legal pages — all on one line, so the lines above
 // stay put.
-const page = (htmlAttrs = ' lang="en"') =>
+const cleanPage = (htmlAttrs = ' lang="en"') =>
     `<!DOCTYPE html>\n<html${htmlAttrs}>\n  <head>\n    <title>T</title>\n  </head>\n  <body>\n` +
     `    <a href="#main">Skip</a><main id="main"><h1>Hi</h1></main>${legalFooter}\n  </body>\n</html>\n`
 
@@ -50,55 +48,49 @@ const doc = ({
         '',
     ].join('\n')
 
-async function write(relPath, content) {
-    const abs = path.join(cwd, relPath)
-    await fs.mkdir(path.dirname(abs), { recursive: true })
-    await fs.writeFile(abs, content)
-}
-
 // A minimal built site: config, one source page, and its output file.
-async function buildSite() {
-    await write('config/app.yaml', 'name: Test\nlang: en\n')
-    await write('pages/index.md', '---\nlayout: pages/default.pug\n---\n# Hi\n')
-    await write('public/index.html', page())
+function writeBuiltSite() {
+    writeFiles(cwd, {
+        'config/app.yaml': 'name: Test\nlang: en\n',
+        'pages/index.md': '---\nlayout: pages/default.pug\n---\n# Hi\n',
+        'public/index.html': cleanPage(),
+    })
 }
 
-beforeEach(async () => {
-    cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'nera-validate-output-'))
-})
+const newSite = () => tempDir('nera-validate-output-')
 
-afterEach(async () => {
-    await fs.rm(cwd, { recursive: true, force: true })
+beforeEach(() => {
+    cwd = newSite()
 })
 
 describe('validateOutput', () => {
-    it('reports nothing for clean output', async () => {
-        await buildSite()
+    it('reports nothing for clean output', () => {
+        writeBuiltSite()
         expect(validateOutput({ cwd })).toEqual([])
     })
 
-    it('throws "build first" when public/ is missing', async () => {
-        await write('config/app.yaml', 'name: Test\n')
+    it('throws "build first" when public/ is missing', () => {
+        writeFiles(cwd, { 'config/app.yaml': 'name: Test\n' })
         expect(() => validateOutput({ cwd })).toThrow(/public\/.*nera build/)
     })
 
-    it('throws "build first" when public/ holds no HTML', async () => {
-        await write('public/assets/site.css', 'body {}\n')
+    it('throws "build first" when public/ holds no HTML', () => {
+        writeFiles(cwd, { 'public/assets/site.css': 'body {}\n' })
         expect(() => validateOutput({ cwd })).toThrow(/nera build/)
     })
 
-    it('reads another output folder via `dir`', async () => {
-        await buildSite()
-        await write('dist/index.html', page(''))
+    it('reads another output folder via `dir`', () => {
+        writeBuiltSite()
+        writeFiles(cwd, { 'dist/index.html': cleanPage('') })
         const results = validateOutput({ cwd, dir: 'dist' })
         expect(results).toHaveLength(1)
         expect(results[0].file).toBe('dist/index.html')
     })
 
     describe('a11y-html-lang', () => {
-        it('warns on <html> without lang, at its line, mapped to the page', async () => {
-            await buildSite()
-            await write('public/index.html', page(''))
+        it('warns on <html> without lang, at its line, mapped to the page', () => {
+            writeBuiltSite()
+            writeFiles(cwd, { 'public/index.html': cleanPage('') })
             const results = validateOutput({ cwd })
 
             expect(results).toEqual([
@@ -114,17 +106,17 @@ describe('validateOutput', () => {
             expect(hasErrors(results)).toBe(false)
         })
 
-        it('warns on an empty lang', async () => {
-            await buildSite()
-            await write('public/index.html', page(' lang="  "'))
+        it('warns on an empty lang', () => {
+            writeBuiltSite()
+            writeFiles(cwd, { 'public/index.html': cleanPage(' lang="  "') })
             const [finding] = validateOutput({ cwd })
             expect(finding.rule).toBe('a11y-html-lang')
             expect(finding.message).toContain('an empty `lang`')
         })
 
-        it('warns on a page with no <html> element at all', async () => {
-            await buildSite()
-            await write('public/fragment.html', '<p>just a fragment</p>\n')
+        it('warns on a page with no <html> element at all', () => {
+            writeBuiltSite()
+            writeFiles(cwd, { 'public/fragment.html': '<p>just a fragment</p>\n' })
             const [finding] = validateOutput({ cwd })
             expect(finding).toEqual(
                 expect.objectContaining({
@@ -135,9 +127,9 @@ describe('validateOutput', () => {
             )
         })
 
-        it('stays silent when lang is set', async () => {
-            await buildSite()
-            await write('public/de/index.html', page(' lang="de"'))
+        it('stays silent when lang is set', () => {
+            writeBuiltSite()
+            writeFiles(cwd, { 'public/de/index.html': cleanPage(' lang="de"') })
             expect(validateOutput({ cwd })).toEqual([])
         })
     })
@@ -145,55 +137,57 @@ describe('validateOutput', () => {
     describe('accessibility rules', () => {
         // Build a site whose index page is `html`, enable the rule when it is
         // opt-in, and return that rule's findings only.
-        async function check(rule, html, { enable = false } = {}) {
-            await buildSite()
-            await write('public/index.html', html)
-            if (enable) await write('config/validate.yaml', `rules:\n  ${rule}: warning\n`)
+        function check(rule, html, { enable = false } = {}) {
+            writeBuiltSite()
+            writeFiles(cwd, { 'public/index.html': html })
+            if (enable) writeFiles(cwd, { 'config/validate.yaml': `rules:\n  ${rule}: warning\n` })
             return validateOutput({ cwd }).filter((r) => r.rule === rule)
         }
 
-        it('keeps opt-in rules off until enabled', async () => {
-            await buildSite()
-            await write('public/index.html', doc({
-                body: [
-                    '<a href="#main">Skip</a>',
-                    '<main id="main"><h1>Hi</h1>',
-                    '<a href="/de/" hreflang="de" target="_blank">Deutsch</a></main>',
-                ],
-            }))
-            await write('public/site.css', 'html { scroll-behavior: smooth; }\n')
+        it('keeps opt-in rules off until enabled', () => {
+            writeBuiltSite()
+            writeFiles(cwd, {
+                'public/index.html': doc({
+                    body: [
+                        '<a href="#main">Skip</a>',
+                        '<main id="main"><h1>Hi</h1>',
+                        '<a href="/de/" hreflang="de" target="_blank">Deutsch</a></main>',
+                    ],
+                }),
+                'public/site.css': 'html { scroll-behavior: smooth; }\n',
+            })
             expect(validateOutput({ cwd })).toEqual([])
         })
 
         describe('a11y-title', () => {
-            it('warns on a missing <title>', async () => {
-                const [hit, ...rest] = await check('a11y-title', doc({ head: ['<meta charset="utf-8">'] }))
+            it('warns on a missing <title>', () => {
+                const [hit, ...rest] = check('a11y-title', doc({ head: ['<meta charset="utf-8">'] }))
                 expect(rest).toEqual([])
                 expect(hit).toEqual(expect.objectContaining({ line: 3, severity: 'warning' }))
                 expect(hit.message).toContain('no `<title>`')
                 expect(hit.message).toContain('WCAG 2.4.2')
             })
 
-            it('warns on an empty <title>', async () => {
-                const [hit] = await check('a11y-title', doc({ head: ['<title>  </title>'] }))
+            it('warns on an empty <title>', () => {
+                const [hit] = check('a11y-title', doc({ head: ['<title>  </title>'] }))
                 expect(hit.line).toBe(4)
                 expect(hit.message).toContain('an empty `<title>`')
             })
 
-            it('stays silent with a title', async () => {
-                expect(await check('a11y-title', doc())).toEqual([])
+            it('stays silent with a title', () => {
+                expect(check('a11y-title', doc())).toEqual([])
             })
         })
 
         describe('a11y-h1', () => {
-            it('warns on no <h1>', async () => {
-                const [hit] = await check('a11y-h1', doc({ body: ['<main><h2>Hi</h2></main>'] }))
+            it('warns on no <h1>', () => {
+                const [hit] = check('a11y-h1', doc({ body: ['<main><h2>Hi</h2></main>'] }))
                 expect(hit.line).toBe(6)
                 expect(hit.message).toContain('no `<h1>`')
             })
 
-            it('warns once on several <h1>, at the second', async () => {
-                const hits = await check('a11y-h1', doc({
+            it('warns once on several <h1>, at the second', () => {
+                const hits = check('a11y-h1', doc({
                     body: ['<main>', '<h1>A</h1>', '<h1>B</h1>', '<h1>C</h1>', '</main>'],
                 }))
                 expect(hits).toHaveLength(1)
@@ -201,14 +195,14 @@ describe('validateOutput', () => {
                 expect(hits[0].message).toContain('more than one `<h1>`')
             })
 
-            it('stays silent with exactly one', async () => {
-                expect(await check('a11y-h1', doc())).toEqual([])
+            it('stays silent with exactly one', () => {
+                expect(check('a11y-h1', doc())).toEqual([])
             })
         })
 
         describe('a11y-heading-skip', () => {
-            it('warns on each jump down, at the heading that skips', async () => {
-                const hits = await check('a11y-heading-skip', doc({
+            it('warns on each jump down, at the heading that skips', () => {
+                const hits = check('a11y-heading-skip', doc({
                     body: ['<main>', '<h1>A</h1>', '<h3>B</h3>', '<h4>C</h4>', '<h6>D</h6>', '</main>'],
                 }))
                 expect(hits.map((h) => h.line)).toEqual([9, 11])
@@ -216,32 +210,32 @@ describe('validateOutput', () => {
                 expect(hits[1].message).toContain('from `<h4>` to `<h6>`')
             })
 
-            it('stays silent on steps of one and on any step back up', async () => {
-                expect(await check('a11y-heading-skip', doc({
+            it('stays silent on steps of one and on any step back up', () => {
+                expect(check('a11y-heading-skip', doc({
                     body: ['<main>', '<h1>A</h1>', '<h2>B</h2>', '<h3>C</h3>', '<h2>D</h2>', '</main>'],
                 }))).toEqual([])
             })
         })
 
         describe('a11y-img-alt', () => {
-            it('warns on <img> without alt', async () => {
-                const [hit] = await check('a11y-img-alt', doc({
+            it('warns on <img> without alt', () => {
+                const [hit] = check('a11y-img-alt', doc({
                     body: ['<main><h1>Hi</h1>', '<img src="/logo.png">', '</main>'],
                 }))
                 expect(hit.line).toBe(8)
                 expect(hit.message).toContain('`<img src="/logo.png">` has no `alt`')
             })
 
-            it('accepts alt="" (decorative) and real alt text', async () => {
-                expect(await check('a11y-img-alt', doc({
+            it('accepts alt="" (decorative) and real alt text', () => {
+                expect(check('a11y-img-alt', doc({
                     body: ['<main><h1>Hi</h1>', '<img src="a.png" alt="">', '<img src="b.png" alt="B"></main>'],
                 }))).toEqual([])
             })
         })
 
         describe('a11y-form-label', () => {
-            it('warns on fields with no label', async () => {
-                const hits = await check('a11y-form-label', doc({
+            it('warns on fields with no label', () => {
+                const hits = check('a11y-form-label', doc({
                     body: [
                         '<main><h1>Hi</h1>',
                         '<input type="email" name="email">',
@@ -255,8 +249,8 @@ describe('validateOutput', () => {
                 expect(hits[0].message).toContain('`<input type="email" name="email">` has no label')
             })
 
-            it('accepts every labelling technique and skips fields that need none', async () => {
-                expect(await check('a11y-form-label', doc({
+            it('accepts every labelling technique and skips fields that need none', () => {
+                expect(check('a11y-form-label', doc({
                     body: [
                         '<main><h1>Hi</h1>',
                         '<label for="a">A</label><input id="a">',
@@ -271,16 +265,16 @@ describe('validateOutput', () => {
         })
 
         describe('a11y-link-name', () => {
-            it('warns on a link with no name', async () => {
-                const [hit] = await check('a11y-link-name', doc({
+            it('warns on a link with no name', () => {
+                const [hit] = check('a11y-link-name', doc({
                     body: ['<main><h1>Hi</h1>', '<a href="https://example.org/"><img src="x.svg"></a>', '</main>'],
                 }))
                 expect(hit.line).toBe(8)
                 expect(hit.message).toContain('link `<a href="https://example.org/">` has no text')
             })
 
-            it('accepts text, aria-label, image alt; ignores <a> without href', async () => {
-                expect(await check('a11y-link-name', doc({
+            it('accepts text, aria-label, image alt; ignores <a> without href', () => {
+                expect(check('a11y-link-name', doc({
                     body: [
                         '<main><h1>Hi</h1>',
                         '<a href="/a">A</a>',
@@ -294,43 +288,43 @@ describe('validateOutput', () => {
         })
 
         describe('a11y-main', () => {
-            it('warns on no <main>', async () => {
-                const [hit] = await check('a11y-main', doc({ body: ['<div><h1>Hi</h1></div>'] }))
+            it('warns on no <main>', () => {
+                const [hit] = check('a11y-main', doc({ body: ['<div><h1>Hi</h1></div>'] }))
                 expect(hit.line).toBe(6)
                 expect(hit.message).toContain('no `<main>`')
             })
 
-            it('warns on more than one, at the second', async () => {
-                const [hit] = await check('a11y-main', doc({
+            it('warns on more than one, at the second', () => {
+                const [hit] = check('a11y-main', doc({
                     body: ['<main><h1>Hi</h1></main>', '<div role="main"></div>'],
                 }))
                 expect(hit.line).toBe(8)
                 expect(hit.message).toContain('more than one `<main>`')
             })
 
-            it('stays silent with one', async () => {
-                expect(await check('a11y-main', doc())).toEqual([])
+            it('stays silent with one', () => {
+                expect(check('a11y-main', doc())).toEqual([])
             })
         })
 
         describe('a11y-skip-link', () => {
-            it('warns when the first focusable element is not a skip link', async () => {
-                const [hit] = await check('a11y-skip-link', doc({
+            it('warns when the first focusable element is not a skip link', () => {
+                const [hit] = check('a11y-skip-link', doc({
                     body: ['<header>', '<a href="/">Home</a>', '</header>', '<main><h1>Hi</h1></main>'],
                 }))
                 expect(hit.line).toBe(8)
                 expect(hit.message).toContain('not a skip link')
             })
 
-            it('warns when the skip link has no target', async () => {
-                const [hit] = await check('a11y-skip-link', doc({
+            it('warns when the skip link has no target', () => {
+                const [hit] = check('a11y-skip-link', doc({
                     body: ['<a href="#content">Skip</a>', '<main id="main"><h1>Hi</h1></main>'],
                 }))
                 expect(hit.message).toContain('`#content`, but no element has `id="content"`')
             })
 
-            it('accepts a skip link to an existing id, past unfocusable markup', async () => {
-                expect(await check('a11y-skip-link', doc({
+            it('accepts a skip link to an existing id, past unfocusable markup', () => {
+                expect(check('a11y-skip-link', doc({
                     body: [
                         '<a name="top"></a><a href="/x" tabindex="-1">x</a>',
                         '<a class="skip" href="#main">Skip</a>',
@@ -340,14 +334,14 @@ describe('validateOutput', () => {
                 }))).toEqual([])
             })
 
-            it('stays silent on a page with nothing focusable', async () => {
-                expect(await check('a11y-skip-link', doc({ footer: false }))).toEqual([])
+            it('stays silent on a page with nothing focusable', () => {
+                expect(check('a11y-skip-link', doc({ footer: false }))).toEqual([])
             })
         })
 
         describe('a11y-nav-name', () => {
-            it('warns on each unnamed <nav> when there are several', async () => {
-                const hits = await check('a11y-nav-name', doc({
+            it('warns on each unnamed <nav> when there are several', () => {
+                const hits = check('a11y-nav-name', doc({
                     body: [
                         '<nav aria-label="Main"></nav>',
                         '<nav></nav>',
@@ -358,12 +352,12 @@ describe('validateOutput', () => {
                 expect(hits.map((h) => h.line)).toEqual([8, 10])
             })
 
-            it('stays silent on a single <nav>, named or not, and on named ones', async () => {
-                expect(await check('a11y-nav-name', doc({
+            it('stays silent on a single <nav>, named or not, and on named ones', () => {
+                expect(check('a11y-nav-name', doc({
                     body: ['<nav></nav>', '<main><h1>Hi</h1></main>'],
                 }))).toEqual([])
-                await fs.rm(cwd, { recursive: true, force: true })
-                expect(await check('a11y-nav-name', doc({
+                cwd = newSite()
+                expect(check('a11y-nav-name', doc({
                     body: [
                         '<nav aria-label="Main"></nav>',
                         '<span id="f">Footer</span><nav aria-labelledby="f"></nav>',
@@ -374,8 +368,8 @@ describe('validateOutput', () => {
         })
 
         describe('a11y-duplicate-id', () => {
-            it('warns once per repeated id, at its second use', async () => {
-                const hits = await check('a11y-duplicate-id', doc({
+            it('warns once per repeated id, at its second use', () => {
+                const hits = check('a11y-duplicate-id', doc({
                     body: [
                         '<main id="x"><h1>Hi</h1>',
                         '<p id="x"></p>',
@@ -388,16 +382,16 @@ describe('validateOutput', () => {
                 expect(hits[0].message).toContain('`id="x"` is used more than once')
             })
 
-            it('stays silent on unique ids', async () => {
-                expect(await check('a11y-duplicate-id', doc({
+            it('stays silent on unique ids', () => {
+                expect(check('a11y-duplicate-id', doc({
                     body: ['<main id="a"><h1 id="b">Hi</h1></main>'],
                 }))).toEqual([])
             })
         })
 
         describe('a11y-viewport-zoom', () => {
-            it('warns when zoom is blocked', async () => {
-                const [hit] = await check('a11y-viewport-zoom', doc({
+            it('warns when zoom is blocked', () => {
+                const [hit] = check('a11y-viewport-zoom', doc({
                     head: [
                         '<title>T</title>',
                         '<meta name="viewport" content="width=device-width, maximum-scale=1.0, user-scalable=no">',
@@ -407,8 +401,8 @@ describe('validateOutput', () => {
                 expect(hit.message).toContain('`user-scalable=no` and `maximum-scale=1.0`')
             })
 
-            it('accepts a viewport that allows zoom to 200%', async () => {
-                expect(await check('a11y-viewport-zoom', doc({
+            it('accepts a viewport that allows zoom to 200%', () => {
+                expect(check('a11y-viewport-zoom', doc({
                     head: [
                         '<title>T</title>',
                         '<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5">',
@@ -418,8 +412,8 @@ describe('validateOutput', () => {
         })
 
         describe('a11y-link-lang (opt-in)', () => {
-            it('warns on hreflang with no matching lang', async () => {
-                const [hit] = await check('a11y-link-lang', doc({
+            it('warns on hreflang with no matching lang', () => {
+                const [hit] = check('a11y-link-lang', doc({
                     body: ['<main><h1>Hi</h1>', '<a href="/de/" hreflang="de">Deutsch</a>', '</main>'],
                 }), { enable: true })
                 expect(hit.line).toBe(8)
@@ -427,8 +421,8 @@ describe('validateOutput', () => {
                 expect(hit.message).toContain('WCAG 3.1.2')
             })
 
-            it('accepts lang on the link, an ancestor or inside it', async () => {
-                expect(await check('a11y-link-lang', doc({
+            it('accepts lang on the link, an ancestor or inside it', () => {
+                expect(check('a11y-link-lang', doc({
                     body: [
                         '<main><h1>Hi</h1>',
                         '<a href="/de/" hreflang="de" lang="de">Deutsch</a>',
@@ -442,16 +436,16 @@ describe('validateOutput', () => {
         })
 
         describe('a11y-target-blank (opt-in)', () => {
-            it('warns on target="_blank"', async () => {
-                const [hit] = await check('a11y-target-blank', doc({
+            it('warns on target="_blank"', () => {
+                const [hit] = check('a11y-target-blank', doc({
                     body: ['<main><h1>Hi</h1>', '<a href="https://example.org/" target="_blank">Ex</a>', '</main>'],
                 }), { enable: true })
                 expect(hit.line).toBe(8)
                 expect(hit.message).toContain('opens a new window')
             })
 
-            it('stays silent on links without it', async () => {
-                expect(await check('a11y-target-blank', doc({
+            it('stays silent on links without it', () => {
+                expect(check('a11y-target-blank', doc({
                     body: ['<main><h1>Hi</h1>', '<a href="/x" target="_self">X</a>', '</main>'],
                 }), { enable: true })).toEqual([])
             })
@@ -460,11 +454,12 @@ describe('validateOutput', () => {
         describe('a11y-reduced-motion (opt-in, CSS)', () => {
             const enabled = 'rules:\n  a11y-reduced-motion: warning\n'
 
-            it('warns on motion with no reduced-motion query, at the line, without source', async () => {
-                await buildSite()
-                await write('config/validate.yaml', enabled)
-                await write('public/assets/site.css',
-                    '/* animation: spin 1s; */\nbody { margin: 0; }\n.x {\n  animation: spin 1s;\n}\nhtml { scroll-behavior: smooth; }\n')
+            it('warns on motion with no reduced-motion query, at the line, without source', () => {
+                writeBuiltSite()
+                writeFiles(cwd, {
+                    'config/validate.yaml': enabled,
+                    'public/assets/site.css': '/* animation: spin 1s; */\nbody { margin: 0; }\n.x {\n  animation: spin 1s;\n}\nhtml { scroll-behavior: smooth; }\n',
+                })
                 const results = validateOutput({ cwd })
 
                 expect(results).toEqual([
@@ -479,20 +474,23 @@ describe('validateOutput', () => {
                 expect(results[0].message).toContain('`scroll-behavior: smooth` and `animation`')
             })
 
-            it('stays silent with a prefers-reduced-motion query, or without motion', async () => {
-                await buildSite()
-                await write('config/validate.yaml', enabled)
-                await write('public/a.css',
-                    'html { scroll-behavior: smooth; }\n@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }\n')
-                await write('public/b.css', '.x { animation: none; }\n/* scroll-behavior: smooth */\n')
+            it('stays silent with a prefers-reduced-motion query, or without motion', () => {
+                writeBuiltSite()
+                writeFiles(cwd, {
+                    'config/validate.yaml': enabled,
+                    'public/a.css': 'html { scroll-behavior: smooth; }\n@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }\n',
+                    'public/b.css': '.x { animation: none; }\n/* scroll-behavior: smooth */\n',
+                })
                 expect(validateOutput({ cwd })).toEqual([])
             })
 
-            it('collapses the same finding across stylesheets', async () => {
-                await buildSite()
-                await write('config/validate.yaml', enabled)
-                await write('public/a.css', 'html { scroll-behavior: smooth; }\n')
-                await write('public/b.css', 'html { scroll-behavior: smooth; }\n')
+            it('collapses the same finding across stylesheets', () => {
+                writeBuiltSite()
+                writeFiles(cwd, {
+                    'config/validate.yaml': enabled,
+                    'public/a.css': 'html { scroll-behavior: smooth; }\n',
+                    'public/b.css': 'html { scroll-behavior: smooth; }\n',
+                })
                 const results = validateOutput({ cwd })
                 expect(results).toHaveLength(1)
                 expect(results[0].files).toHaveLength(2)
@@ -503,18 +501,18 @@ describe('validateOutput', () => {
     describe('privacy and legal rules', () => {
         // Build a site whose index page is `html`, with `config` as
         // config/validate.yaml, and return the given rule's findings only.
-        async function check(rule, html, { config } = {}) {
-            await buildSite()
-            await write('public/index.html', html)
-            if (config) await write('config/validate.yaml', config)
+        function check(rule, html, { config } = {}) {
+            writeBuiltSite()
+            writeFiles(cwd, { 'public/index.html': html })
+            if (config) writeFiles(cwd, { 'config/validate.yaml': config })
             return validateOutput({ cwd }).filter((r) => r.rule === rule)
         }
         const thirdParty = () =>
             validateOutput({ cwd }).filter((r) => r.rule === 'privacy-third-party')
 
         describe('privacy-third-party', () => {
-            it('warns once per third-party host, at its first use, naming known hosts', async () => {
-                const hits = await check('privacy-third-party', doc({
+            it('warns once per third-party host, at its first use, naming known hosts', () => {
+                const hits = check('privacy-third-party', doc({
                     head: [
                         '<title>T</title>',
                         '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter">',
@@ -540,8 +538,8 @@ describe('validateOutput', () => {
                 expect(hits[0].source).toBe('pages/index.md')
             })
 
-            it('ignores relative URLs, plain links, non-resource <link>s and data: URLs', async () => {
-                expect(await check('privacy-third-party', doc({
+            it('ignores relative URLs, plain links, non-resource <link>s and data: URLs', () => {
+                expect(check('privacy-third-party', doc({
                     head: [
                         '<title>T</title>',
                         '<link rel="stylesheet" href="/css/site.css">',
@@ -558,70 +556,80 @@ describe('validateOutput', () => {
                 }))).toEqual([])
             })
 
-            it('treats the origin in app.yaml as the site\'s own, with or without www.', async () => {
-                await buildSite()
-                await write('config/app.yaml', 'name: Test\norigin: https://example.com\n')
-                await write('public/index.html', doc({
-                    head: [
-                        '<title>T</title>',
-                        '<link rel="icon" href="https://www.example.com/favicon.svg">',
-                        '<script src="https://example.com/a.js"></script>',
-                    ],
-                }))
+            it('treats the origin in app.yaml as the site\'s own, with or without www.', () => {
+                writeBuiltSite()
+                writeFiles(cwd, {
+                    'config/app.yaml': 'name: Test\norigin: https://example.com\n',
+                    'public/index.html': doc({
+                        head: [
+                            '<title>T</title>',
+                            '<link rel="icon" href="https://www.example.com/favicon.svg">',
+                            '<script src="https://example.com/a.js"></script>',
+                        ],
+                    }),
+                })
                 expect(thirdParty()).toEqual([])
             })
 
-            it('falls back to app_origin in config/canonical-links.yaml; app.yaml wins', async () => {
-                await buildSite()
-                await write('config/canonical-links.yaml', 'app_origin: https://nera.js.org\n')
-                await write('public/index.html', doc({
-                    head: ['<title>T</title>', '<link rel="icon" href="https://nera.js.org/favicon.svg">'],
-                }))
+            it('falls back to app_origin in config/canonical-links.yaml; app.yaml wins', () => {
+                writeBuiltSite()
+                writeFiles(cwd, {
+                    'config/canonical-links.yaml': 'app_origin: https://nera.js.org\n',
+                    'public/index.html': doc({
+                        head: ['<title>T</title>', '<link rel="icon" href="https://nera.js.org/favicon.svg">'],
+                    }),
+                })
                 expect(thirdParty()).toEqual([])
 
-                await write('config/app.yaml', 'name: Test\norigin: https://example.com\n')
+                writeFiles(cwd, { 'config/app.yaml': 'name: Test\norigin: https://example.com\n' })
                 const [hit] = thirdParty()
                 expect(hit.message).toMatch(/^loads nera\.js\.org/)
             })
 
-            it('reads app_origin with a trailing slash; a broken canonical-links.yaml means no origin', async () => {
-                await buildSite()
-                await write('config/canonical-links.yaml', 'app_origin: https://x.example/\n')
-                await write('public/index.html', doc({
-                    head: ['<title>T</title>', '<link rel="icon" href="https://x.example/favicon.svg">'],
-                }))
+            it('reads app_origin with a trailing slash; a broken canonical-links.yaml means no origin', () => {
+                writeBuiltSite()
+                writeFiles(cwd, {
+                    'config/canonical-links.yaml': 'app_origin: https://x.example/\n',
+                    'public/index.html': doc({
+                        head: ['<title>T</title>', '<link rel="icon" href="https://x.example/favicon.svg">'],
+                    }),
+                })
                 expect(thirdParty()).toEqual([])
 
-                await write('config/canonical-links.yaml', 'app_origin: [https://x.example\n')
+                writeFiles(cwd, {
+                    'config/canonical-links.yaml': 'app_origin: [https://x.example\n',
+                })
                 const [hit] = thirdParty()
                 expect(hit.message).toMatch(/^loads x\.example/)
             })
 
-            it('without an origin, counts every absolute URL as third-party', async () => {
-                const [hit] = await check('privacy-third-party', doc({
+            it('without an origin, counts every absolute URL as third-party', () => {
+                const [hit] = check('privacy-third-party', doc({
                     head: ['<title>T</title>', '<link rel="icon" href="https://example.com/favicon.svg">'],
                 }))
                 expect(hit.message).toMatch(/^loads example\.com/)
             })
 
-            it('skips hosts listed under privacy.allowed_hosts', async () => {
-                expect(await check('privacy-third-party', doc({
+            it('skips hosts listed under privacy.allowed_hosts', () => {
+                expect(check('privacy-third-party', doc({
                     head: ['<title>T</title>', '<script src="https://cdn.example.org/a.js"></script>'],
                 }), { config: 'privacy:\n  allowed_hosts:\n    - CDN.example.org\n' })).toEqual([])
             })
 
-            it('reads @import, url() and @font-face in CSS, without source', async () => {
-                await buildSite()
-                await write('public/css/site.css', [
-                    '/* @import url("https://commented.example/x.css"); */',
-                    '@import "https://fonts.googleapis.com/css2?family=Inter";',
-                    '.a { background: url(/img/a.png); }',
-                    '@font-face {',
-                    '  src: url(\'https://cdn.example.org/f.woff2\') format("woff2");',
-                    '}',
-                    '.b { background: url("https://cdn.example.org/b.png"); }',
-                    '',
-                ].join('\n'))
+            it('reads @import, url() and @font-face in CSS, without source', () => {
+                writeBuiltSite()
+                writeFiles(cwd, {
+                    'public/css/site.css': [
+                        '/* @import url("https://commented.example/x.css"); */',
+                        '@import "https://fonts.googleapis.com/css2?family=Inter";',
+                        '.a { background: url(/img/a.png); }',
+                        '@font-face {',
+                        '  src: url(\'https://cdn.example.org/f.woff2\') format("woff2");',
+                        '}',
+                        '.b { background: url("https://cdn.example.org/b.png"); }',
+                        '',
+                    ].join('\n'),
+                })
                 const hits = validateOutput({ cwd })
                 expect(hits.map((h) => [h.file, h.line, h.message.split(' — ')[0]])).toEqual([
                     ['public/css/site.css', 2, 'loads Google Fonts from fonts.googleapis.com'],
@@ -630,8 +638,8 @@ describe('validateOutput', () => {
                 expect(hits[0]).not.toHaveProperty('source')
             })
 
-            it('skips scripts the browser does not run, and reads only live URLs', async () => {
-                expect(await check('privacy-third-party', doc({
+            it('skips scripts the browser does not run, and reads only live URLs', () => {
+                expect(check('privacy-third-party', doc({
                     head: [
                         '<title>T</title>',
                         '<script type="text/plain" src="https://hand.example/a.js"></script>',
@@ -662,8 +670,8 @@ describe('validateOutput', () => {
                 }))).toEqual([])
             })
 
-            it('runs scripts whatever the case and whitespace of a JavaScript type', async () => {
-                const hits = await check('privacy-third-party', doc({
+            it('runs scripts whatever the case and whitespace of a JavaScript type', () => {
+                const hits = check('privacy-third-party', doc({
                     head: [
                         '<title>T</title>',
                         '<script type="" src="https://empty.example/a.js"></script>',
@@ -682,8 +690,8 @@ describe('validateOutput', () => {
                 ])
             })
 
-            it('reads <embed src>, <object data> and <track src>', async () => {
-                const hits = await check('privacy-third-party', doc({
+            it('reads <embed src>, <object data> and <track src>', () => {
+                const hits = check('privacy-third-party', doc({
                     body: [
                         '<main><h1>Hi</h1>',
                         '<embed src="https://embed.example/a.swf">',
@@ -699,9 +707,9 @@ describe('validateOutput', () => {
                 ])
             })
 
-            it('adds the consent hint when a host\'s first use can be consent-gated', async () => {
+            it('adds the consent hint when a host\'s first use can be consent-gated', () => {
                 const gate = 'gate the element with `data-consent`'
-                const hits = await check('privacy-third-party', doc({
+                const hits = check('privacy-third-party', doc({
                     head: [
                         '<title>T</title>',
                         '<link rel="stylesheet" href="https://css.example/a.css">',
@@ -742,22 +750,25 @@ describe('validateOutput', () => {
                     '@nera-static/plugin-consent), or list the host')
             })
 
-            it('gives no consent hint for CSS url() and @import', async () => {
-                await buildSite()
-                await write('public/css/site.css',
-                    '@import "https://css.example/a.css";\n.a { background: url(https://img.example/a.png); }\n')
+            it('gives no consent hint for CSS url() and @import', () => {
+                writeBuiltSite()
+                writeFiles(cwd, {
+                    'public/css/site.css': '@import "https://css.example/a.css";\n.a { background: url(https://img.example/a.png); }\n',
+                })
                 const hits = thirdParty()
                 expect(hits).toHaveLength(2)
                 for (const h of hits) expect(h.message).not.toContain('data-consent')
             })
 
-            it('collapses the same template resource across pages', async () => {
-                await buildSite()
+            it('collapses the same template resource across pages', () => {
+                writeBuiltSite()
                 const html = doc({
                     head: ['<title>T</title>', '<script src="https://cdn.example.org/a.js"></script>'],
                 })
-                await write('public/index.html', html)
-                await write('public/about.html', html)
+                writeFiles(cwd, {
+                    'public/index.html': html,
+                    'public/about.html': html,
+                })
                 const results = thirdParty()
                 expect(results).toHaveLength(1)
                 expect(results[0].files).toHaveLength(2)
@@ -767,8 +778,8 @@ describe('validateOutput', () => {
         describe('privacy-consent-leak', () => {
             const head = (h) => h.message.split(' — ')[0]
 
-            it('warns on each data-consent element that still loads, own host included', async () => {
-                const hits = await check('privacy-consent-leak', doc({
+            it('warns on each data-consent element that still loads, own host included', () => {
+                const hits = check('privacy-consent-leak', doc({
                     body: [
                         '<main><h1>Hi</h1>',
                         '<script data-consent="analytics" src="https://cdn.example.org/a.js"></script>',
@@ -810,8 +821,8 @@ describe('validateOutput', () => {
                 expect(hits[4].message).toContain('; remove `srcdoc`, as in the markup')
             })
 
-            it('names every live attribute of one element in one finding', async () => {
-                const hits = await check('privacy-consent-leak', doc({
+            it('names every live attribute of one element in one finding', () => {
+                const hits = check('privacy-consent-leak', doc({
                     body: [
                         '<main><h1>Hi</h1>',
                         '<video data-consent="media" src="/v.mp4" poster="/p.jpg"></video>',
@@ -825,8 +836,8 @@ describe('validateOutput', () => {
                     'and rename `poster` to `data-consent-poster`')
             })
 
-            it('stays silent on plugin-consent\'s own markup and on unmarked elements', async () => {
-                expect(await check('privacy-consent-leak', doc({
+            it('stays silent on plugin-consent\'s own markup and on unmarked elements', () => {
+                expect(check('privacy-consent-leak', doc({
                     head: [
                         '<title>T</title>',
                         '<script type="text/plain" data-consent="analytics" ' +
@@ -861,41 +872,43 @@ describe('validateOutput', () => {
                 }))).toEqual([])
             })
 
-            it('is turned off in config/validate.yaml', async () => {
+            it('is turned off in config/validate.yaml', () => {
                 const html = doc({
                     body: ['<main><h1>Hi</h1>', '<iframe data-consent="media" src="/x.html"></iframe>', '</main>'],
                 })
-                expect(await check('privacy-consent-leak', html)).toHaveLength(1)
-                expect(await check('privacy-consent-leak', html, {
+                expect(check('privacy-consent-leak', html)).toHaveLength(1)
+                expect(check('privacy-consent-leak', html, {
                     config: 'rules:\n  privacy-consent-leak: off\n',
                 })).toEqual([])
             })
 
-            it('gives exactly the expected findings on gated, ungated and mis-gated markup', async () => {
-                await buildSite()
-                await write('public/index.html', doc({
-                    head: [
-                        '<title>T</title>',
-                        // gated
-                        '<script type="text/plain" data-consent="analytics" ' +
+            it('gives exactly the expected findings on gated, ungated and mis-gated markup', () => {
+                writeBuiltSite()
+                writeFiles(cwd, {
+                    'public/index.html': doc({
+                        head: [
+                            '<title>T</title>',
+                            // gated
+                            '<script type="text/plain" data-consent="analytics" ' +
                             'data-src="https://www.googletagmanager.com/gtag/js?id=G-1"></script>',
-                        // ungated
-                        '<script src="https://cdn.example.org/a.js"></script>',
-                    ],
-                    body: [
-                        '<a href="#main">Skip</a>',
-                        '<main id="main"><h1>Hi</h1>',
-                        // gated
-                        '<div class="nera-consent-embed" data-consent-embed data-consent="media">' +
+                            // ungated
+                            '<script src="https://cdn.example.org/a.js"></script>',
+                        ],
+                        body: [
+                            '<a href="#main">Skip</a>',
+                            '<main id="main"><h1>Hi</h1>',
+                            // gated
+                            '<div class="nera-consent-embed" data-consent-embed data-consent="media">' +
                             '<iframe data-consent="media" data-consent-src="https://www.youtube-nocookie.com/embed/abc" ' +
                             'title="Video" hidden></iframe></div>',
-                        // ungated
-                        '<iframe src="https://player.vimeo.com/video/1" title="Vimeo"></iframe>',
-                        // mis-gated: still loads, so both rules report it (D2)
-                        '<iframe data-consent="maps" hidden src="https://maps.google.com/maps?q=x" title="Map"></iframe>',
-                        '</main>',
-                    ],
-                }))
+                            // ungated
+                            '<iframe src="https://player.vimeo.com/video/1" title="Vimeo"></iframe>',
+                            // mis-gated: still loads, so both rules report it (D2)
+                            '<iframe data-consent="maps" hidden src="https://maps.google.com/maps?q=x" title="Map"></iframe>',
+                            '</main>',
+                        ],
+                    }),
+                })
                 expect(validateOutput({ cwd }).map((r) => [r.rule, r.line, r.message.split(' — ')[0]])).toEqual([
                     ['privacy-third-party', 6, 'loads cdn.example.org'],
                     ['privacy-third-party', 12, 'loads a Vimeo embed from player.vimeo.com'],
@@ -907,8 +920,8 @@ describe('validateOutput', () => {
         })
 
         describe('privacy-insecure', () => {
-            it('warns on http:// resources and form actions, by element', async () => {
-                const hits = await check('privacy-insecure', doc({
+            it('warns on http:// resources and form actions, by element', () => {
+                const hits = check('privacy-insecure', doc({
                     body: [
                         '<main><h1>Hi</h1>',
                         '<img src="http://example.com/a.png" alt="">',
@@ -922,8 +935,8 @@ describe('validateOutput', () => {
                 expect(hits[1].message).toContain('Art. 32 DSGVO')
             })
 
-            it('covers <embed>, <object> and <track>, but not scripts that never run', async () => {
-                const hits = await check('privacy-insecure', doc({
+            it('covers <embed>, <object> and <track>, but not scripts that never run', () => {
+                const hits = check('privacy-insecure', doc({
                     head: [
                         '<title>T</title>',
                         '<script type="text/plain" src="http://example.com/inert.js"></script>',
@@ -943,8 +956,8 @@ describe('validateOutput', () => {
                 ])
             })
 
-            it('stays silent on https, relative URLs and plain http links', async () => {
-                expect(await check('privacy-insecure', doc({
+            it('stays silent on https, relative URLs and plain http links', () => {
+                expect(check('privacy-insecure', doc({
                     body: [
                         '<main><h1>Hi</h1>',
                         '<img src="https://example.com/a.png" alt="">',
@@ -960,14 +973,14 @@ describe('validateOutput', () => {
         describe('privacy-storage (opt-in)', () => {
             const enabled = 'rules:\n  privacy-storage: warning\n'
 
-            it('is off until enabled', async () => {
-                expect(await check('privacy-storage', doc({
+            it('is off until enabled', () => {
+                expect(check('privacy-storage', doc({
                     body: ['<main><h1>Hi</h1></main>', '<script>localStorage.setItem("a", 1)</script>'],
                 }))).toEqual([])
             })
 
-            it('warns on an inline script touching device storage, at the line', async () => {
-                const [hit, ...rest] = await check('privacy-storage', doc({
+            it('warns on an inline script touching device storage, at the line', () => {
+                const [hit, ...rest] = check('privacy-storage', doc({
                     body: [
                         '<main><h1>Hi</h1></main>',
                         '<script>',
@@ -982,8 +995,8 @@ describe('validateOutput', () => {
                 expect(hit.message).toContain('§ 25 TDDDG')
             })
 
-            it('ignores scripts without storage, external scripts and JSON-LD', async () => {
-                expect(await check('privacy-storage', doc({
+            it('ignores scripts without storage, external scripts and JSON-LD', () => {
+                expect(check('privacy-storage', doc({
                     body: [
                         '<main><h1>Hi</h1></main>',
                         '<script>console.log("hi")</script>',
@@ -993,11 +1006,13 @@ describe('validateOutput', () => {
                 }), { config: enabled })).toEqual([])
             })
 
-            it('reads .js files in the output, without source', async () => {
-                await buildSite()
-                await write('config/validate.yaml', enabled)
-                await write('public/js/app.js', 'const a = 1\nsessionStorage.clear()\n')
-                await write('public/js/plain.js', 'console.log("no storage")\n')
+            it('reads .js files in the output, without source', () => {
+                writeBuiltSite()
+                writeFiles(cwd, {
+                    'config/validate.yaml': enabled,
+                    'public/js/app.js': 'const a = 1\nsessionStorage.clear()\n',
+                    'public/js/plain.js': 'console.log("no storage")\n',
+                })
                 const results = validateOutput({ cwd })
                 expect(results).toEqual([
                     expect.objectContaining({
@@ -1016,9 +1031,9 @@ describe('validateOutput', () => {
                 doc({ body: ['<main><h1>Hi</h1></main>', ...body], footer: false })
                     .replace('lang="en"', `lang="${lang}"`)
 
-            it('warn on a page without links to the legal pages, at <body>', async () => {
-                await buildSite()
-                await write('public/index.html', bare('en', []))
+            it('warn on a page without links to the legal pages, at <body>', () => {
+                writeBuiltSite()
+                writeFiles(cwd, { 'public/index.html': bare('en', []) })
                 const results = validateOutput({ cwd }).filter((r) => r.rule.startsWith('legal-'))
                 expect(results.map((r) => [r.rule, r.line])).toEqual([
                     ['legal-imprint-link', 6],
@@ -1029,26 +1044,28 @@ describe('validateOutput', () => {
                 expect(results[1].message).toContain('Art. 13 DSGVO')
             })
 
-            it('accept German and English link text, in any case, and aria-label', async () => {
-                await buildSite()
-                await write('public/index.html', bare('de', [
-                    '<a href="/impressum.html">IMPRESSUM</a>',
-                    '<a href="/datenschutz.html" aria-label="Datenschutzerklärung">§</a>',
-                ]))
-                await write('public/en.html', bare('en-GB', [
-                    '<a href="/imprint.html">Legal notice</a>',
-                    '<a href="/privacy.html">Data protection</a>',
-                ]))
+            it('accept German and English link text, in any case, and aria-label', () => {
+                writeBuiltSite()
+                writeFiles(cwd, {
+                    'public/index.html': bare('de', [
+                        '<a href="/impressum.html">IMPRESSUM</a>',
+                        '<a href="/datenschutz.html" aria-label="Datenschutzerklärung">§</a>',
+                    ]),
+                    'public/en.html': bare('en-GB', [
+                        '<a href="/imprint.html">Legal notice</a>',
+                        '<a href="/privacy.html">Data protection</a>',
+                    ]),
+                })
                 expect(validateOutput({ cwd }).filter((r) => r.rule.startsWith('legal-'))).toEqual([])
             })
 
-            it('do not guess for a language without words and without config', async () => {
-                expect(await check('legal-imprint-link', bare('es', [
+            it('do not guess for a language without words and without config', () => {
+                expect(check('legal-imprint-link', bare('es', [
                     '<a href="/es/aviso-legal.html">Aviso legal</a>',
                 ]))).toEqual([])
             })
 
-            it('use legal.<kind> for the page\'s language, comparing paths not text', async () => {
+            it('use legal.<kind> for the page\'s language, comparing paths not text', () => {
                 const config = [
                     'legal:',
                     '  imprint:',
@@ -1056,12 +1073,14 @@ describe('validateOutput', () => {
                     '    de: /de/impressum.html',
                     '',
                 ].join('\n')
-                await buildSite()
-                await write('config/app.yaml', 'name: Test\norigin: https://example.com\n')
-                await write('config/validate.yaml', config)
-                await write('public/es/index.html', bare('es', ['<a href="aviso-legal">Aviso legal</a>']))
-                await write('public/es/a.html', bare('es', ['<a href="https://example.com/es/aviso-legal.html">x</a>']))
-                await write('public/de/index.html', bare('de', ['<a href="/de/kontakt.html">Impressum</a>']))
+                writeBuiltSite()
+                writeFiles(cwd, {
+                    'config/app.yaml': 'name: Test\norigin: https://example.com\n',
+                    'config/validate.yaml': config,
+                    'public/es/index.html': bare('es', ['<a href="aviso-legal">Aviso legal</a>']),
+                    'public/es/a.html': bare('es', ['<a href="https://example.com/es/aviso-legal.html">x</a>']),
+                    'public/de/index.html': bare('de', ['<a href="/de/kontakt.html">Impressum</a>']),
+                })
                 const hits = validateOutput({ cwd }).filter((r) => r.rule === 'legal-imprint-link')
 
                 expect(hits).toEqual([
@@ -1074,17 +1093,19 @@ describe('validateOutput', () => {
         describe('legal-outdated-law', () => {
             // A site whose pages all link to /imprint.html and /privacy.html in
             // the footer; `pages` maps output paths to extra body lines.
-            async function site(pages, config) {
-                await buildSite()
-                if (config) await write('config/validate.yaml', config)
+            function site(pages, config) {
+                writeBuiltSite()
+                if (config) writeFiles(cwd, { 'config/validate.yaml': config })
                 for (const [file, body] of Object.entries(pages)) {
-                    await write(`public/${file}`, doc({ body: ['<main><h1>Hi</h1>', ...body, '</main>'] }))
+                    writeFiles(cwd, {
+                        [`public/${file}`]: doc({ body: ['<main><h1>Hi</h1>', ...body, '</main>'] }),
+                    })
                 }
                 return validateOutput({ cwd }).filter((r) => r.rule === 'legal-outdated-law')
             }
 
-            it('warns on the legal pages the heuristic finds, once per law, at the line', async () => {
-                const hits = await site({
+            it('warns on the legal pages the heuristic finds, once per law, at the line', () => {
+                const hits = site({
                     'imprint.html': ['<p>Angaben gemäß § 5 TMG</p>', '<p>Telemediengesetz</p>', '<p>§ 55 Abs. 2 RStV</p>'],
                     'privacy.html': ['<p>Cookies: § 25 TTDSG.</p>'],
                 })
@@ -1096,8 +1117,8 @@ describe('validateOutput', () => {
                 expect(hits[0].message).toContain('§ 5 DDG')
             })
 
-            it('ignores other pages, a stray "Datenschutz" link and script text', async () => {
-                const hits = await site({
+            it('ignores other pages, a stray "Datenschutz" link and script text', () => {
+                const hits = site({
                     'imprint.html': ['<p>Angaben gemäß § 5 DDG</p>', '<script>// TMG</script>'],
                     'blog/cookies.html': ['<p>Das TTDSG heißt jetzt TDDDG.</p>'],
                     'blog/index.html': ['<a href="/blog/cookies.html">Datenschutz bei Cookie-Bannern</a>'],
@@ -1105,8 +1126,8 @@ describe('validateOutput', () => {
                 expect(hits).toEqual([])
             })
 
-            it('checks the configured pages instead of the heuristic\'s', async () => {
-                const hits = await site({
+            it('checks the configured pages instead of the heuristic\'s', () => {
+                const hits = site({
                     'privacy.html': ['<p>TTDSG</p>'],
                     'rechtliches/datenschutz.html': ['<p>§ 25 TTDSG</p>'],
                 }, 'legal:\n  privacy:\n    en: /rechtliches/datenschutz.html\n')
@@ -1117,26 +1138,28 @@ describe('validateOutput', () => {
         })
 
         describe('config/validate.yaml values', () => {
-            it('reports unusable legal and privacy values and runs on', async () => {
-                await buildSite()
-                await write('config/validate.yaml', [
-                    'legal:',
-                    '  imprint: [/impressum.html]',
-                    '  privacy:',
-                    '    de: datenschutz.html',
-                    'privacy:',
-                    '  allowed_hosts:',
-                    '    - https://cdn.example.org',
-                    '    - cdn.example.net',
-                    '',
-                ].join('\n'))
-                await write('public/index.html', doc({
-                    head: [
-                        '<title>T</title>',
-                        '<script src="https://cdn.example.org/a.js"></script>',
-                        '<script src="https://cdn.example.net/a.js"></script>',
-                    ],
-                }))
+            it('reports unusable legal and privacy values and runs on', () => {
+                writeBuiltSite()
+                writeFiles(cwd, {
+                    'config/validate.yaml': [
+                        'legal:',
+                        '  imprint: [/impressum.html]',
+                        '  privacy:',
+                        '    de: datenschutz.html',
+                        'privacy:',
+                        '  allowed_hosts:',
+                        '    - https://cdn.example.org',
+                        '    - cdn.example.net',
+                        '',
+                    ].join('\n'),
+                    'public/index.html': doc({
+                        head: [
+                            '<title>T</title>',
+                            '<script src="https://cdn.example.org/a.js"></script>',
+                            '<script src="https://cdn.example.net/a.js"></script>',
+                        ],
+                    }),
+                })
                 const results = validateOutput({ cwd })
                 const config = results.filter((r) => r.rule === 'config-invalid')
                 expect(config.map((r) => r.message.split(' — ')[0])).toEqual([
@@ -1149,9 +1172,9 @@ describe('validateOutput', () => {
                     .map((r) => r.message.split(' — ')[0])).toEqual(['loads cdn.example.org'])
             })
 
-            it('reports a legal or privacy key that is not a mapping', async () => {
-                await buildSite()
-                await write('config/validate.yaml', 'legal: yes\nprivacy: [a]\n')
+            it('reports a legal or privacy key that is not a mapping', () => {
+                writeBuiltSite()
+                writeFiles(cwd, { 'config/validate.yaml': 'legal: yes\nprivacy: [a]\n' })
                 const results = validateOutput({ cwd })
                 expect(results.map((r) => r.rule)).toEqual(['config-invalid', 'config-invalid'])
             })
@@ -1160,8 +1183,8 @@ describe('validateOutput', () => {
         describe('seo-jsonld', () => {
             const ld = (text) => `<script type="application/ld+json">${text}</script>`
 
-            it('warns on a block that is not valid JSON, at the line of the error', async () => {
-                const hits = await check('seo-jsonld', doc({
+            it('warns on a block that is not valid JSON, at the line of the error', () => {
+                const hits = check('seo-jsonld', doc({
                     body: [
                         '<main><h1>Hi</h1></main>',
                         '<script type="application/ld+json">',
@@ -1185,8 +1208,8 @@ describe('validateOutput', () => {
                 expect(hits[0].message).toContain('search engines ignore the whole block')
             })
 
-            it('counts from the text when the tag wraps, and from the tag without a position', async () => {
-                const hits = await check('seo-jsonld', doc({
+            it('counts from the text when the tag wraps, and from the tag without a position', () => {
+                const hits = check('seo-jsonld', doc({
                     body: [
                         '<main><h1>Hi</h1></main>',
                         '<script',
@@ -1203,8 +1226,8 @@ describe('validateOutput', () => {
                 for (const h of hits) expect(h.message).not.toContain('\n')
             })
 
-            it('warns on an empty block', async () => {
-                const hits = await check('seo-jsonld', doc({
+            it('warns on an empty block', () => {
+                const hits = check('seo-jsonld', doc({
                     body: ['<main><h1>Hi</h1></main>', ld(''), ld('\n  \n')],
                 }))
                 expect(hits.map((h) => [h.line, h.message.split(' — ')[0]])).toEqual([
@@ -1213,8 +1236,8 @@ describe('validateOutput', () => {
                 ])
             })
 
-            it('warns on a parsed block without @context: object, array item, non-object', async () => {
-                const hits = await check('seo-jsonld', doc({
+            it('warns on a parsed block without @context: object, array item, non-object', () => {
+                const hits = check('seo-jsonld', doc({
                     body: [
                         '<main><h1>Hi</h1></main>',
                         ld('{"@type": "WebPage", "name": "x"}'),
@@ -1236,8 +1259,8 @@ describe('validateOutput', () => {
                 expect(hits[0].message).toContain('add `"@context": "https://schema.org"`')
             })
 
-            it('accepts valid blocks: escaped plugin output, @graph, arrays, any type casing', async () => {
-                expect(await check('seo-jsonld', doc({
+            it('accepts valid blocks: escaped plugin output, @graph, arrays, any type casing', () => {
+                expect(check('seo-jsonld', doc({
                     head: [
                         '<title>T</title>',
                         // plugin-structured-data escapes <, > and & as \uXXXX
@@ -1255,8 +1278,8 @@ describe('validateOutput', () => {
                 }))).toEqual([])
             })
 
-            it('never reads JavaScript or other script types as JSON-LD', async () => {
-                expect(await check('seo-jsonld', doc({
+            it('never reads JavaScript or other script types as JSON-LD', () => {
+                expect(check('seo-jsonld', doc({
                     body: [
                         '<main><h1>Hi</h1></main>',
                         '<script>{ not json</script>',
@@ -1270,17 +1293,19 @@ describe('validateOutput', () => {
     })
 
     describe('source mapping', () => {
-        it('maps a nested output file to its page', async () => {
-            await buildSite()
-            await write('pages/de/impressum.md', '---\nlayout: x\n---\n')
-            await write('public/de/impressum.html', page(''))
+        it('maps a nested output file to its page', () => {
+            writeBuiltSite()
+            writeFiles(cwd, {
+                'pages/de/impressum.md': '---\nlayout: x\n---\n',
+                'public/de/impressum.html': cleanPage(''),
+            })
             const [finding] = validateOutput({ cwd })
             expect(finding.source).toBe('pages/de/impressum.md')
         })
 
-        it('omits source for output with no page behind it', async () => {
-            await buildSite()
-            await write('public/tags/nera.html', page(''))
+        it('omits source for output with no page behind it', () => {
+            writeBuiltSite()
+            writeFiles(cwd, { 'public/tags/nera.html': cleanPage('') })
             const [finding] = validateOutput({ cwd })
             expect(finding.file).toBe('public/tags/nera.html')
             expect(finding).not.toHaveProperty('source')
@@ -1288,10 +1313,12 @@ describe('validateOutput', () => {
     })
 
     describe('collapsing', () => {
-        it('reports one finding repeated on two files once', async () => {
-            await buildSite()
-            await write('public/index.html', page(''))
-            await write('public/about.html', page(''))
+        it('reports one finding repeated on two files once', () => {
+            writeBuiltSite()
+            writeFiles(cwd, {
+                'public/index.html': cleanPage(''),
+                'public/about.html': cleanPage(''),
+            })
             const results = validateOutput({ cwd })
 
             expect(results).toHaveLength(1)
@@ -1306,10 +1333,10 @@ describe('validateOutput', () => {
             ])
         })
 
-        it('names only the first three files and counts them all', async () => {
-            await buildSite()
+        it('names only the first three files and counts them all', () => {
+            writeBuiltSite()
             for (const name of ['a', 'b', 'c', 'd']) {
-                await write(`public/${name}.html`, page(''))
+                writeFiles(cwd, { [`public/${name}.html`]: cleanPage('') })
             }
             const [finding] = validateOutput({ cwd })
             expect(finding.message).toContain(
@@ -1318,9 +1345,9 @@ describe('validateOutput', () => {
             expect(finding.files).toHaveLength(4)
         })
 
-        it('keeps a finding on a single file as it is', async () => {
-            await buildSite()
-            await write('public/index.html', page(''))
+        it('keeps a finding on a single file as it is', () => {
+            writeBuiltSite()
+            writeFiles(cwd, { 'public/index.html': cleanPage('') })
             const [finding] = validateOutput({ cwd })
             expect(finding).not.toHaveProperty('files')
             expect(finding.message).not.toContain('pages, e.g.')
@@ -1328,32 +1355,38 @@ describe('validateOutput', () => {
     })
 
     describe('config/validate.yaml', () => {
-        it('promotes a rule to error', async () => {
-            await buildSite()
-            await write('public/index.html', page(''))
-            await write('config/validate.yaml', 'rules:\n  a11y-html-lang: error\n')
+        it('promotes a rule to error', () => {
+            writeBuiltSite()
+            writeFiles(cwd, {
+                'public/index.html': cleanPage(''),
+                'config/validate.yaml': 'rules:\n  a11y-html-lang: error\n',
+            })
             const results = validateOutput({ cwd })
             expect(results[0].severity).toBe('error')
             expect(hasErrors(results)).toBe(true)
         })
 
-        it('turns a rule off', async () => {
-            await buildSite()
-            await write('public/index.html', page(''))
-            await write('config/validate.yaml', 'rules:\n  a11y-html-lang: off\n')
+        it('turns a rule off', () => {
+            writeBuiltSite()
+            writeFiles(cwd, {
+                'public/index.html': cleanPage(''),
+                'config/validate.yaml': 'rules:\n  a11y-html-lang: off\n',
+            })
             expect(validateOutput({ cwd })).toEqual([])
         })
 
-        it('ignores rules it does not know', async () => {
-            await buildSite()
-            await write('config/validate.yaml', 'rules:\n  a11y-from-the-future: error\n')
+        it('ignores rules it does not know', () => {
+            writeBuiltSite()
+            writeFiles(cwd, { 'config/validate.yaml': 'rules:\n  a11y-from-the-future: error\n' })
             expect(validateOutput({ cwd })).toEqual([])
         })
 
-        it('warns on an unknown level and keeps the default', async () => {
-            await buildSite()
-            await write('public/index.html', page(''))
-            await write('config/validate.yaml', 'rules:\n  a11y-html-lang: eror\n')
+        it('warns on an unknown level and keeps the default', () => {
+            writeBuiltSite()
+            writeFiles(cwd, {
+                'public/index.html': cleanPage(''),
+                'config/validate.yaml': 'rules:\n  a11y-html-lang: eror\n',
+            })
             const results = validateOutput({ cwd })
 
             const config = results.find((r) => r.rule === 'config-invalid')
@@ -1367,10 +1400,12 @@ describe('validateOutput', () => {
             expect(lang.severity).toBe('warning')
         })
 
-        it('reports a config that does not parse, then runs on defaults', async () => {
-            await buildSite()
-            await write('public/index.html', page(''))
-            await write('config/validate.yaml', 'rules: [unterminated\n')
+        it('reports a config that does not parse, then runs on defaults', () => {
+            writeBuiltSite()
+            writeFiles(cwd, {
+                'public/index.html': cleanPage(''),
+                'config/validate.yaml': 'rules: [unterminated\n',
+            })
             const results = validateOutput({ cwd })
 
             expect(results.find((r) => r.rule === 'yaml-parse')).toEqual(
@@ -1384,35 +1419,32 @@ describe('validateOutput', () => {
     })
 
     describe('validate_ignore', () => {
-        it('silences a rule for the page that lists it', async () => {
-            await buildSite()
-            await write(
-                'pages/index.md',
-                '---\nlayout: x\nvalidate_ignore: [a11y-html-lang]\n---\n',
-            )
-            await write('public/index.html', page(''))
+        it('silences a rule for the page that lists it', () => {
+            writeBuiltSite()
+            writeFiles(cwd, {
+                'pages/index.md': '---\nlayout: x\nvalidate_ignore: [a11y-html-lang]\n---\n',
+                'public/index.html': cleanPage(''),
+            })
             expect(validateOutput({ cwd })).toEqual([])
         })
 
-        it('accepts a single id instead of a list', async () => {
-            await buildSite()
-            await write(
-                'pages/index.md',
-                '---\nlayout: x\nvalidate_ignore: a11y-html-lang\n---\n',
-            )
-            await write('public/index.html', page(''))
+        it('accepts a single id instead of a list', () => {
+            writeBuiltSite()
+            writeFiles(cwd, {
+                'pages/index.md': '---\nlayout: x\nvalidate_ignore: a11y-html-lang\n---\n',
+                'public/index.html': cleanPage(''),
+            })
             expect(validateOutput({ cwd })).toEqual([])
         })
 
-        it('leaves other pages alone', async () => {
-            await buildSite()
-            await write(
-                'pages/index.md',
-                '---\nlayout: x\nvalidate_ignore: [a11y-html-lang]\n---\n',
-            )
-            await write('pages/about.md', '---\nlayout: x\n---\n')
-            await write('public/index.html', page(''))
-            await write('public/about.html', page(''))
+        it('leaves other pages alone', () => {
+            writeBuiltSite()
+            writeFiles(cwd, {
+                'pages/index.md': '---\nlayout: x\nvalidate_ignore: [a11y-html-lang]\n---\n',
+                'pages/about.md': '---\nlayout: x\n---\n',
+                'public/index.html': cleanPage(''),
+                'public/about.html': cleanPage(''),
+            })
             const results = validateOutput({ cwd })
             expect(results).toHaveLength(1)
             expect(results[0].file).toBe('public/about.html')
@@ -1424,59 +1456,60 @@ describe('validateOutput', () => {
             ['a repeated key, the last one winning', '---\nvalidate_ignore: []\nvalidate_ignore: [a11y-html-lang]\n---\n'],
             ['a << merge key', '---\nbase: &b\n  validate_ignore: [a11y-html-lang]\n<<: *b\n---\n'],
             ['a fence that is never closed', '---\nlayout: x\nvalidate_ignore: [a11y-html-lang]\n'],
-        ])('reads validate_ignore from %s', async (_, frontmatter) => {
-            await buildSite()
-            await write('pages/index.md', frontmatter)
-            await write('public/index.html', page(''))
+        ])('reads validate_ignore from %s', (_, frontmatter) => {
+            writeBuiltSite()
+            writeFiles(cwd, {
+                'pages/index.md': frontmatter,
+                'public/index.html': cleanPage(''),
+            })
             expect(validateOutput({ cwd })).toEqual([])
         })
 
-        it('does not end the frontmatter at a ---- line', async () => {
-            await buildSite()
+        it('does not end the frontmatter at a ---- line', () => {
+            writeBuiltSite()
             // Core reads no block it can parse here, so it ignores nothing.
-            await write(
-                'pages/index.md',
-                '---\nvalidate_ignore: [a11y-html-lang]\n----\n',
-            )
-            await write('public/index.html', page(''))
+            writeFiles(cwd, {
+                'pages/index.md': '---\nvalidate_ignore: [a11y-html-lang]\n----\n',
+                'public/index.html': cleanPage(''),
+            })
             expect(validateOutput({ cwd }).map((r) => r.rule)).toEqual(['a11y-html-lang'])
         })
     })
 
     describe('ignore', () => {
-        it('drops findings on listed paths before collapsing', async () => {
-            await buildSite()
-            await write('public/index.html', page(''))
-            await write('public/tags/a.html', page(''))
-            await write('public/tags/b.html', page(''))
-            await write(
-                'config/validate.yaml',
-                'ignore:\n  a11y-html-lang: [public/tags]\n',
-            )
+        it('drops findings on listed paths before collapsing', () => {
+            writeBuiltSite()
+            writeFiles(cwd, {
+                'public/index.html': cleanPage(''),
+                'public/tags/a.html': cleanPage(''),
+                'public/tags/b.html': cleanPage(''),
+                'config/validate.yaml': 'ignore:\n  a11y-html-lang: [public/tags]\n',
+            })
             const results = validateOutput({ cwd })
             expect(results).toHaveLength(1)
             expect(results[0].file).toBe('public/index.html')
             expect(results[0].message).not.toContain('on ')
         })
 
-        it('leaves other rules on the same path alone', async () => {
-            await buildSite()
-            await write('public/tags/a.html', page(''))
-            await write(
-                'config/validate.yaml',
-                'ignore:\n  a11y-title: [public/tags]\n',
-            )
+        it('leaves other rules on the same path alone', () => {
+            writeBuiltSite()
+            writeFiles(cwd, {
+                'public/tags/a.html': cleanPage(''),
+                'config/validate.yaml': 'ignore:\n  a11y-title: [public/tags]\n',
+            })
             const results = validateOutput({ cwd })
             expect(results.map((r) => r.rule)).toEqual(['a11y-html-lang'])
         })
 
-        it('silences seo-jsonld on a listed path', async () => {
-            await buildSite()
-            const broken = page().replace('<title>',
+        it('silences seo-jsonld on a listed path', () => {
+            writeBuiltSite()
+            const broken = cleanPage().replace('<title>',
                 '<script type="application/ld+json">{</script><title>')
-            await write('public/index.html', broken)
-            await write('public/x/a.html', broken)
-            await write('config/validate.yaml', 'ignore:\n  seo-jsonld: [public/x]\n')
+            writeFiles(cwd, {
+                'public/index.html': broken,
+                'public/x/a.html': broken,
+                'config/validate.yaml': 'ignore:\n  seo-jsonld: [public/x]\n',
+            })
             const results = validateOutput({ cwd })
             expect(results.map((r) => [r.rule, r.file])).toEqual([
                 ['seo-jsonld', 'public/index.html'],
@@ -1484,17 +1517,17 @@ describe('validateOutput', () => {
         })
     })
 
-    it('formats through the shared formatter', async () => {
-        await buildSite()
-        await write('public/index.html', page(''))
+    it('formats through the shared formatter', () => {
+        writeBuiltSite()
+        writeFiles(cwd, { 'public/index.html': cleanPage('') })
         const out = formatResults(validateOutput({ cwd }))
         expect(out).toContain('public/index.html')
         expect(out).toContain('a11y-html-lang')
         expect(out).toContain('0 error(s), 1 warning(s)')
     })
 
-    it('ends the output report with the not-proof-of-compliance note', async () => {
-        await buildSite()
+    it('ends the output report with the not-proof-of-compliance note', () => {
+        writeBuiltSite()
         const out = formatOutputResults(validateOutput({ cwd }))
         expect(out).toContain('No problems found.')
         expect(out.trimEnd().endsWith(OUTPUT_NOTE)).toBe(true)
@@ -1510,13 +1543,13 @@ describe('validateOutput', () => {
                 '<p>TTDSG</p>', '<p>§ 55 RStV</p>', '</main>'],
         })
 
-        // [name, rule, files over buildSite (public/index.html unless named),
+        // [name, rule, files over writeBuiltSite (public/index.html unless named),
         //  phrase the fix must contain]
         const CASES = [
             ['a11y-html-lang without <html>', 'a11y-html-lang',
                 { 'public/index.html': '<p>x</p>' }, 'wrap the layout in `<html lang="…">`'],
             ['a11y-html-lang without lang', 'a11y-html-lang',
-                { 'public/index.html': page('') }, 'set it in the layout, such as `<html lang="de">`'],
+                { 'public/index.html': cleanPage('') }, 'set it in the layout, such as `<html lang="de">`'],
             ['a11y-title', 'a11y-title',
                 { 'public/index.html': doc({ head: [], body: [clean, '<main id="main"><h1>a</h1></main>'] }) },
                 'give the layout\'s `<head>` a `<title>`'],
@@ -1551,7 +1584,7 @@ describe('validateOutput', () => {
                 { 'public/index.html': doc({ body: [clean, '<main id="main"><h1 id="main">a</h1></main>'] }) },
                 'make each `id` unique'],
             ['a11y-viewport-zoom', 'a11y-viewport-zoom',
-                { 'public/index.html': page().replace('<title>', '<meta name="viewport" content="width=device-width, user-scalable=no"><title>') },
+                { 'public/index.html': cleanPage().replace('<title>', '<meta name="viewport" content="width=device-width, user-scalable=no"><title>') },
                 'remove `user-scalable=no` from its `content`'],
             ['a11y-link-lang', 'a11y-link-lang', {
                 'config/validate.yaml': optIn('a11y-link-lang'),
@@ -1562,33 +1595,33 @@ describe('validateOutput', () => {
                 'public/site.css': 'html { scroll-behavior: smooth }\n',
             }, 'turn the motion off inside `@media (prefers-reduced-motion: reduce)`'],
             ['privacy-third-party, Google Fonts', 'privacy-third-party',
-                { 'public/index.html': page().replace('<title>', '<link rel="stylesheet" href="https://fonts.googleapis.com/css2"><title>') },
+                { 'public/index.html': cleanPage().replace('<title>', '<link rel="stylesheet" href="https://fonts.googleapis.com/css2"><title>') },
                 'consider self-hosting the fonts (cf. LG München I, 3 O 17493/20), or list the host under `privacy.allowed_hosts` in config/validate.yaml'],
             ['privacy-third-party, Tag Manager', 'privacy-third-party',
-                { 'public/index.html': page().replace('<title>', '<script src="https://www.googletagmanager.com/gtag/js"></script><title>') },
+                { 'public/index.html': cleanPage().replace('<title>', '<script src="https://www.googletagmanager.com/gtag/js"></script><title>') },
                 'load it only after the visitor agrees, e.g. gate the element with `data-consent` (the markup of @nera-static/plugin-consent), or list the host under `privacy.allowed_hosts`'],
             ['privacy-third-party, another host, gateable', 'privacy-third-party',
-                { 'public/index.html': page().replace('<title>', '<script src="https://cdn.example.org/a.js"></script><title>') },
+                { 'public/index.html': cleanPage().replace('<title>', '<script src="https://cdn.example.org/a.js"></script><title>') },
                 'self-host the resource, gate the element with `data-consent` (the markup of @nera-static/plugin-consent) so it loads only after the visitor agrees, or name the host in the privacy policy and list the host under `privacy.allowed_hosts`'],
             ['privacy-third-party, another host, not gateable', 'privacy-third-party',
-                { 'public/index.html': page().replace('<title>', '<link rel="icon" href="https://cdn.example.org/f.svg"><title>') },
+                { 'public/index.html': cleanPage().replace('<title>', '<link rel="icon" href="https://cdn.example.org/f.svg"><title>') },
                 'self-host the resource, or name the host in the privacy policy and list the host under `privacy.allowed_hosts`'],
             ['privacy-consent-leak, script', 'privacy-consent-leak',
-                { 'public/index.html': page().replace('<title>', '<script data-consent="analytics" src="/js/a.js"></script><title>') },
+                { 'public/index.html': cleanPage().replace('<title>', '<script data-consent="analytics" src="/js/a.js"></script><title>') },
                 'set `type="text/plain"`, rename `src` to `data-src`, as in the markup of @nera-static/plugin-consent'],
             ['privacy-consent-leak, iframe', 'privacy-consent-leak',
-                { 'public/index.html': page().replace('<title>', '<iframe data-consent="media" hidden src="/x.html"></iframe><title>') },
+                { 'public/index.html': cleanPage().replace('<title>', '<iframe data-consent="media" hidden src="/x.html"></iframe><title>') },
                 'rename `src` to `data-consent-src`, as in the markup of @nera-static/plugin-consent'],
             ['privacy-storage', 'privacy-storage', {
                 'config/validate.yaml': optIn('privacy-storage'),
-                'public/index.html': page().replace('<title>', '<script>localStorage.x = 1</script><title>'),
+                'public/index.html': cleanPage().replace('<title>', '<script>localStorage.x = 1</script><title>'),
             }, 'confirm that it is, or ask for consent before the script runs'],
             ['legal-imprint-link, by link text', 'legal-imprint-link',
                 { 'public/index.html': doc({ body: [clean, '<main id="main"><h1>a</h1></main>'], footer: false }) },
                 'link it from the layout, such as in the footer, or, if it is linked under another name, set `legal.imprint`'],
             ['legal-privacy-link, configured', 'legal-privacy-link', {
                 'config/validate.yaml': 'legal:\n  privacy:\n    en: /data.html\n',
-                'public/index.html': page(),
+                'public/index.html': cleanPage(),
             }, 'link it from the layout, such as in the footer (Art. 13 DSGVO)'],
             ['legal-outdated-law, TMG', 'legal-outdated-law',
                 { 'public/imprint.html': legalPage }, 'cite § 5 DDG for the imprint duty instead'],
@@ -1597,10 +1630,10 @@ describe('validateOutput', () => {
             ['legal-outdated-law, RStV', 'legal-outdated-law',
                 { 'public/imprint.html': legalPage }, 'cite § 18 MStV instead'],
             ['seo-jsonld, not valid JSON', 'seo-jsonld',
-                { 'public/index.html': page().replace('<title>', '<script type="application/ld+json">{"a": 1,}</script><title>') },
+                { 'public/index.html': cleanPage().replace('<title>', '<script type="application/ld+json">{"a": 1,}</script><title>') },
                 'fix the JSON at this line in the layout, or in the page\'s `structured_data` frontmatter'],
             ['seo-jsonld, no @context', 'seo-jsonld',
-                { 'public/index.html': page().replace('<title>', '<script type="application/ld+json">{"@type": "WebPage"}</script><title>') },
+                { 'public/index.html': cleanPage().replace('<title>', '<script type="application/ld+json">{"@type": "WebPage"}</script><title>') },
                 'add `"@context": "https://schema.org"` in the layout, or in the page\'s `structured_data` frontmatter'],
             ['config-invalid, legal not a mapping', 'config-invalid',
                 { 'config/validate.yaml': 'legal: yes\n' },
@@ -1619,10 +1652,10 @@ describe('validateOutput', () => {
                 'such as /de/datenschutz.html'],
         ]
 
-        it.each(CASES)('%s', async (_, rule, files, phrase) => {
-            await buildSite()
+        it.each(CASES)('%s', (_, rule, files, phrase) => {
+            writeBuiltSite()
             for (const [rel, content] of Object.entries(files)) {
-                await write(rel, content)
+                writeFiles(cwd, { [rel]: content })
             }
             const messages = validateOutput({ cwd })
                 .filter((r) => r.rule === rule)
@@ -1636,7 +1669,7 @@ describe('validateOutput', () => {
 // The bin, run as a process: `--output` is the output pass, without it the
 // sources are checked as before.
 describe('nera-validate --output', () => {
-    const bin = fileURLToPath(new URL('../bin/nera-validate.js', import.meta.url))
+    const bin = path.resolve(import.meta.dirname, '../bin/nera-validate.js')
     const runBin = (...args) =>
         spawnSync(process.execPath, [bin, ...args], {
             cwd,
@@ -1644,9 +1677,9 @@ describe('nera-validate --output', () => {
             env: { ...process.env, NO_COLOR: '1' },
         })
 
-    it('checks public/ and exits 0 on warnings alone', async () => {
-        await buildSite()
-        await write('public/index.html', page(''))
+    it('checks public/ and exits 0 on warnings alone', () => {
+        writeBuiltSite()
+        writeFiles(cwd, { 'public/index.html': cleanPage('') })
         const { status, stdout } = runBin('--output')
         expect(status).toBe(0)
         expect(stdout).toContain('a11y-html-lang')
@@ -1654,25 +1687,27 @@ describe('nera-validate --output', () => {
         expect(stdout).toContain(OUTPUT_NOTE)
     })
 
-    it('exits 1 when a rule promoted to error fires', async () => {
-        await buildSite()
-        await write('public/index.html', page(''))
-        await write('config/validate.yaml', 'rules:\n  a11y-html-lang: error\n')
+    it('exits 1 when a rule promoted to error fires', () => {
+        writeBuiltSite()
+        writeFiles(cwd, {
+            'public/index.html': cleanPage(''),
+            'config/validate.yaml': 'rules:\n  a11y-html-lang: error\n',
+        })
         const { status, stdout } = runBin('--output')
         expect(status).toBe(1)
         expect(stdout).toContain('1 error(s), 0 warning(s)')
     })
 
-    it('says to build first when public/ is missing', async () => {
-        await write('config/app.yaml', 'name: Test\nlang: en\n')
+    it('says to build first when public/ is missing', () => {
+        writeFiles(cwd, { 'config/app.yaml': 'name: Test\nlang: en\n' })
         const { status, stderr } = runBin('--output')
         expect(status).toBe(1)
         expect(stderr).toContain('run `nera build` first')
     })
 
-    it('checks the sources without the flag', async () => {
-        await buildSite()
-        await write('public/index.html', page(''))
+    it('checks the sources without the flag', () => {
+        writeBuiltSite()
+        writeFiles(cwd, { 'public/index.html': cleanPage('') })
         const { stdout } = runBin()
         expect(stdout).not.toContain('a11y-html-lang')
         expect(stdout).not.toContain(OUTPUT_NOTE)

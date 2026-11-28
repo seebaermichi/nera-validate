@@ -75,6 +75,15 @@ or a `; ` — what to do about it, so it is actionable without this README.
 | `include-unresolved` | error | an `include`/`extends` in the pug graph does not resolve |
 | `theme-shadowed` | warning | a `nera new` starter template hides the configured theme's file of the same name |
 
+**Pages are read as the build reads them.** The pages folder is walked and
+each page's frontmatter split and parsed with the same rules as
+`@nera-static/core`: the block runs from a `---` first line to the next line
+that is exactly `---` (or to the end of the file), a repeated key takes the
+last value, and `<<` merge keys work. Files and folders whose name starts with
+a dot (`pages/.drafts/`) are skipped, since the build never renders them.
+Dates are the one difference: `date-invalid` sees the text as written, so it
+catches `2026-13-45`, which a YAML timestamp would roll over.
+
 **`page-data-*`.** `@nera-static/plugin-page-data` only warns at build time,
 so a typo in `page_data: themse` would ship a page without its data and exit
 code 0. These checks read the plugin's settings the way it does: the data

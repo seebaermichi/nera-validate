@@ -1,6 +1,6 @@
 {
     "name": "@nera-static/validate",
-    "version": "1.9.0",
+    "version": "1.10.0",
     "description": "Validate a Nera site the way the build sees it — layouts and includes resolve (theme-aware), YAML parses, required frontmatter present — with structured results shared by the CLI and the Nera Pro platform",
     "main": "./index.js",
     "type": "module",
@@ -58,11 +58,5 @@
         "@nera-static/test-utils": "^1.0.2",
         "husky": "^9.1.7",
         "vitest": "^5.0.3"
-    },
-    "nera-stan": {
-        "skip": {
-            "nera/no-local-helper": "temporary: the local helper copies move to @nera-static/plugin-utils in the next commits of this migration",
-            "nera/test-helpers": "temporary: the tests move to @nera-static/test-utils in the last commit of this migration"
-        }
     }
 }
