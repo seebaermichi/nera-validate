@@ -67,7 +67,7 @@ or a `; ` — what to do about it, so it is actionable without this README.
 | `theme-unresolved` | error | a configured `theme:` cannot be resolved |
 | `layout-missing` | warning | a page has no `layout` — the build would skip it (not reported for `type: stack` pages); on line 1, the opening `---`, when the page has frontmatter |
 | `layout-unresolved` | error | the `layout` does not resolve in the view/theme chain |
-| `date-invalid` | warning | a page's `date` or `createdAt` does not read as a date (`25.10.2026`, `2026-13-45`) — the build would order and print the page by a bogus date; write `YYYY-MM-DD` |
+| `date-invalid` | warning | a page's `createdAt`, `date`, `datePublished`, `published`, `updated`, `updatedAt`, `lastmod` or `dateModified` does not read as a date (`25.10.2026`, `2026-13-45`, `2026-02-30`) — the build would order and print the page by a bogus date, and sitemap, feed and structured-data drop it; write `YYYY-MM-DD` |
 | `page-data-type` | error | a page's `page_data` (`@nera-static/plugin-page-data`) is neither a data file name nor a list of names, or a list entry is no name |
 | `page-data-missing` | error | a name in `page_data` matches no `<data folder>/<name>.yaml` (nor `.yml`), or points outside the data folder (`..`, a leading `/`) — the page would build without that data; at the page's `page_data` line |
 | `page-data-invalid` | error | a data file named in `page_data` is not valid YAML or cannot be read; at the data file and the parser's line, once per file |
@@ -82,7 +82,7 @@ that is exactly `---` (or to the end of the file), a repeated key takes the
 last value, and `<<` merge keys work. Files and folders whose name starts with
 a dot (`pages/.drafts/`) are skipped, since the build never renders them.
 Dates are the one difference: `date-invalid` sees the text as written, so it
-catches `2026-13-45`, which a YAML timestamp would roll over.
+catches `2026-13-45` and `2026-02-30`, which a YAML timestamp would roll over.
 
 **`page-data-*`.** `@nera-static/plugin-page-data` only warns at build time,
 so a typo in `page_data: themse` would ship a page without its data and exit

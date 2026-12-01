@@ -394,8 +394,39 @@ describe('validateSite', () => {
             expect(results.map((r) => r.rule)).toEqual(['date-invalid'])
         })
 
+        it('catches a day that does not exist, quoted or unquoted', () => {
+            const results = dated('date: 2026-02-30\nupdated: "2026-02-29"\n')
+            expect(results.map((r) => [r.line, r.message.split(' — ')[0]])).toEqual([
+                [4, '`date` "2026-02-30" is not a date'],
+                [5, '`updated` "2026-02-29" is not a date'],
+            ])
+        })
+
+        it('checks every published and updated key the plugins read', () => {
+            const keys = [
+                'datePublished', 'published',
+                'updated', 'updatedAt', 'lastmod', 'dateModified',
+            ]
+            const results = dated(keys.map((key) => `${key}: 2026-13-01\n`).join(''))
+            expect(results.map((r) => [r.line, r.message.split(' — ')[0]]))
+                .toEqual(keys.map((key, i) => [4 + i, `\`${key}\` "2026-13-01" is not a date`]))
+        })
+
+        it.each([
+            ['a month without a day', 'updated: 2026-09\n', '"2026-09"'],
+            ['a quoted month out of range', 'lastmod: "2026-13-01"\n', '"2026-13-01"'],
+            ['a number, which new Date() would read as a time stamp', 'date: 2026\n', '2026'],
+            ['a locale string', 'dateModified: Oct 1, 2026\n', '"Oct 1, 2026"'],
+        ])('warns on %s', (_, frontmatter, shown) => {
+            const results = dated(frontmatter)
+            expect(results.map((r) => r.rule)).toEqual(['date-invalid'])
+            expect(results[0].message).toContain(`${shown} is not a date`)
+        })
+
         it.each([
             ['an unquoted YAML date', 'date: 2026-10-25\n'],
+            ['an updated time with an offset', 'updated: 2026-10-01T09:30:00+02:00\n'],
+            ['a leap day', 'published: 2028-02-29\n'],
             ['a quoted ISO timestamp', 'createdAt: "2026-10-25T10:00:00+02:00"\n'],
             ['a date with a time', 'date: 2026-10-25 10:00\n'],
             ['an empty value (core falls back to the file date)', 'date:\ncreatedAt: ""\n'],

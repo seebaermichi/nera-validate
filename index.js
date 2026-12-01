@@ -2,6 +2,7 @@ import fssync from 'node:fs'
 import path from 'node:path'
 import YAML from 'yaml'
 import { resolveSiteModel, resolveEntry } from '@nera-static/core'
+import { PUBLISHED_KEYS, UPDATED_KEYS, toDate } from '@nera-static/plugin-utils/dates'
 import { splitFrontmatter } from '@nera-static/plugin-utils/frontmatter'
 import { walkFiles } from '@nera-static/plugin-utils/files'
 import {
@@ -110,23 +111,23 @@ function mostUsed(counts) {
     return best
 }
 
-// The frontmatter keys core reads a page's date from (`createdAt`, else `date`).
-const DATE_KEYS = ['createdAt', 'date']
+// The frontmatter keys a page's date is read from: `createdAt` (core, else
+// the file date) and the published and updated keys of plugin-utils' `/dates`,
+// which sitemap, feed and structured-data read.
+const DATE_KEYS = ['createdAt', ...PUBLISHED_KEYS, ...UPDATED_KEYS]
 
-// `date-invalid`: a date key whose value `new Date()` cannot read. Core passes
-// it on as `meta.createdAt` anyway, so a page list or feed orders and prints
-// the page by a bogus date. `meta` is parsed without the timestamp tag, so an
-// unquoted date is still the text the author wrote; that also catches
-// `2026-13-45`, which the tag would roll over into a real date. An empty value
-// is no finding: core falls back to the file date, as for a missing key.
+// `date-invalid`: a date key whose value plugin-utils' `toDate` cannot read,
+// the parser the plugins use. Core passes `createdAt` on anyway, so a page
+// list orders and prints the page by a bogus date, and the plugins drop the
+// value. `meta` is parsed without the timestamp tag, so an unquoted date is
+// still the text the author wrote; that also catches `2026-13-45` and
+// `2026-02-30`, which the tag would roll over into a real date. An empty
+// value is no finding: core falls back to the file date, as for a missing key.
 function collectDateFindings(meta, raw, file, findings) {
     for (const key of DATE_KEYS) {
         const value = meta[key]
         if (value === undefined || value === null || value === '') continue
-        const readable = (value instanceof Date ||
-            ['string', 'number'].includes(typeof value)) &&
-            !Number.isNaN(new Date(value).getTime())
-        if (readable) continue
+        if (toDate(value)) continue
         findings.push({
             file,
             line: frontmatterKeyLine(raw, key),
@@ -148,8 +149,9 @@ function collectDateFindings(meta, raw, file, findings) {
  *   - config/app.yaml parses (yaml-parse)
  *   - the configured theme resolves (theme-unresolved)
  *   - each page's frontmatter parses (yaml-parse)
- *   - a `date` or `createdAt` value reads as a date (date-invalid — a warning:
- *     the page would be ordered and printed by a bogus date)
+ *   - a `createdAt` or published/updated date value reads as a date
+ *     (date-invalid — a warning: the page would be ordered and printed by a
+ *     bogus date, and the plugins drop it)
  *   - a page's `page_data` (@nera-static/plugin-page-data) is a name or a list
  *     of names (page-data-type), each naming a data file inside the data folder
  *     (page-data-missing) that parses (page-data-invalid, at the data file);

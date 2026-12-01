@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.11.0] - 2026-12-01
+
+### Changed
+
+-   `date-invalid` reads a date with `toDate` from
+    `@nera-static/plugin-utils/dates`, the parser sitemap, feed and
+    structured-data use, instead of `new Date()`. It now also warns on a day
+    that does not exist (`2026-02-30`, quoted or unquoted, which `new Date()`
+    rolled over into March), a month without a day (`2026-09`), a number
+    (`date: 2026`) and a locale or RFC 2822 string (`Oct 1, 2026`), all of
+    which the plugins drop.
+-   `date-invalid` checks every key the plugins read a page's date from:
+    `createdAt`, `date`, `datePublished`, `published`, `updated`, `updatedAt`,
+    `lastmod` and `dateModified` (before: `createdAt` and `date`). Message and
+    severity are unchanged.
+
 ## [1.10.0] - 2026-11-28
 
 ### Changed
