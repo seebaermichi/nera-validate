@@ -184,9 +184,12 @@ describe('page_data references', () => {
     })
 
     it('keeps the default key when frontmatter_key is not usable', () => {
-        writeFiles(cwd, { 'config/page-data.yaml': 'frontmatter_key: 3\n' })
         writePage('one', 'page_data: themez')
-        expect(pageDataFindings()).toHaveLength(1)
+        for (const config of ['frontmatter_key: 3\n', 'frontmatter_key: "  "\n',
+            '- frontmatter_key: sources\n']) {
+            writeFiles(cwd, { 'config/page-data.yaml': config })
+            expect(pageDataFindings()).toHaveLength(1)
+        }
     })
 
     it('keeps the default key for a comment-only or broken config/page-data.yaml', () => {

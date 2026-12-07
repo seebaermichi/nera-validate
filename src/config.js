@@ -1,9 +1,25 @@
 import fssync from 'node:fs'
 import path from 'node:path'
 import YAML from 'yaml'
-import { isPlainObject, isText } from '@nera-static/plugin-utils/values'
+import { loadPluginConfig } from '@nera-static/plugin-utils/config'
+import { isPlainObject, isText, textOr } from '@nera-static/plugin-utils/values'
 
 const rel = (cwd, abs) => path.relative(cwd, abs).split(path.sep).join('/')
+
+// A sibling plugin's frontmatter key setting — `key` in
+// `<config folder>/<plugin>.yaml`, read with the plugins' own loader
+// (`loadPluginConfig`) — or `fallback` when the file is missing, holds only
+// comments, does not parse, is no map or holds no non-blank text under `key`.
+// An invalid value is no finding here: the plugin warns about it at build.
+export function readPluginKey(cwd, configFolder, plugin, key, fallback) {
+    let config
+    try {
+        config = loadPluginConfig(plugin, { cwd, app: { folders: { config: configFolder } } })
+    } catch {
+        return fallback
+    }
+    return textOr(isPlainObject(config) ? config[key] : undefined, fallback)
+}
 
 // Report a value in config/validate.yaml that cannot be used. It is ignored and
 // the run goes on, so a typo never hides the rest of the report.

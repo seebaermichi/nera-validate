@@ -1,13 +1,12 @@
 import fssync from 'node:fs'
 import path from 'node:path'
 import YAML, { LineCounter, isMap, isScalar, isSeq } from 'yaml'
-import { loadPluginConfig } from '@nera-static/plugin-utils/config'
 import { escapeRegExp } from '@nera-static/plugin-utils/html'
 import { isLanguageMap, siteLanguages } from '@nera-static/plugin-utils/lang'
 import { isInside } from '@nera-static/plugin-utils/urls'
 import { isPlainObject, isText, textOr } from '@nera-static/plugin-utils/values'
 import { frontmatterKeyLine } from './frontmatter.js'
-import { yamlParseMessage } from './config.js'
+import { readPluginKey, yamlParseMessage } from './config.js'
 
 // Checks for the data files a page names with `page_data:`
 // (@nera-static/plugin-page-data). The plugin only warns at build time, so a
@@ -25,21 +24,6 @@ const rel = (cwd, abs) => path.relative(cwd, abs).split(path.sep).join('/')
 
 const show = (value) => JSON.stringify(value) ?? String(value)
 
-// The plugin's `frontmatter_key` from `<config folder>/page-data.yaml`, read
-// with the plugin's own loader (`loadPluginConfig`), or the default when the
-// file is missing, holds only comments, does not parse or holds no usable key.
-// An invalid value is no finding here: the plugin warns about it at build.
-function readFrontmatterKey(cwd, configFolder) {
-    let config
-    try {
-        config = loadPluginConfig('page-data', { cwd, app: { folders: { config: configFolder } } })
-    } catch {
-        return DEFAULT_FRONTMATTER_KEY
-    }
-    const key = isPlainObject(config) ? config.frontmatter_key : undefined
-    return textOr(key, DEFAULT_FRONTMATTER_KEY)
-}
-
 /**
  * Everything the page-data checks share in one `validateSite` run: the
  * frontmatter key, the absolute data folder (`folders.data` in
@@ -55,7 +39,8 @@ export function createPageDataContext(model, cwd) {
     const lang = model.appConfig?.lang
     return {
         cwd,
-        key: readFrontmatterKey(cwd, model.folders.config),
+        key: readPluginKey(cwd, model.folders.config, 'page-data',
+            'frontmatter_key', DEFAULT_FRONTMATTER_KEY),
         dataFolder,
         folderLabel: rel(cwd, dataFolder) || '.',
         languages: siteLanguages(model.appConfig),
