@@ -355,6 +355,81 @@ describe('validateSite', () => {
         )
     })
 
+    describe('one-page sources (add_to_page)', () => {
+        const section = (key, value = '"/index.html"', extra = '') =>
+            `---\n${key}: ${value}\ntitle: About\n${extra}---\nA section.\n`
+        const missing = (results) =>
+            results.filter((r) => r.rule === 'layout-missing').map((r) => r.file)
+
+        it('reports nothing for an add_to_page page without a layout', () => {
+            writeValidSite()
+            writeFiles(cwd, { 'pages/about.md': section('add_to_page') })
+            expect(validateSite({ cwd })).toEqual([])
+        })
+
+        it('honours property_name from config/one-page.yaml instead of add_to_page', () => {
+            writeValidSite()
+            writeFiles(cwd, {
+                'config/one-page.yaml': 'property_name: section_of\n',
+                'pages/about.md': section('section_of'),
+                'pages/team.md': section('add_to_page'),
+            })
+            expect(missing(validateSite({ cwd }))).toEqual(['pages/team.md'])
+        })
+
+        it.each([
+            ['missing', null],
+            ['comments only', '# nothing set\n'],
+            ['not parsing', 'property_name: [\n'],
+            ['blank', 'property_name: "  "\n'],
+        ])('falls back to add_to_page when config/one-page.yaml is %s', (_, yaml) => {
+            writeValidSite()
+            if (yaml !== null) writeFiles(cwd, { 'config/one-page.yaml': yaml })
+            writeFiles(cwd, { 'pages/about.md': section('add_to_page') })
+            expect(missing(validateSite({ cwd }))).toEqual([])
+        })
+
+        it('still warns on a page with neither key nor layout, message unchanged', () => {
+            writeValidSite()
+            writeFiles(cwd, {
+                'pages/about.md': section('add_to_page'),
+                'pages/draft.md': '---\ntitle: Draft\n---\n',
+            })
+            expect(validateSite({ cwd })).toEqual([{
+                file: 'pages/draft.md',
+                line: 1,
+                severity: 'warning',
+                rule: 'layout-missing',
+                message:
+                    'page has no `layout` — the build skips it silently; add ' +
+                    '`layout: pages/default.pug` to its frontmatter (a template in ' +
+                    'theme/views), or, if it has none on purpose (a fragment or ' +
+                    'draft), add `ignore: { layout-missing: [pages/draft.md] }` ' +
+                    'to config/validate.yaml',
+            }])
+        })
+
+        it.each(['""', 'false', 'null'])(
+            'warns when add_to_page is %s — the plugin skips the page too',
+            (value) => {
+                writeValidSite()
+                writeFiles(cwd, { 'pages/about.md': section('add_to_page', value) })
+                expect(missing(validateSite({ cwd }))).toEqual(['pages/about.md'])
+            },
+        )
+
+        it('validates an add_to_page page that has a layout like any page', () => {
+            writeValidSite()
+            writeFiles(cwd, {
+                'pages/about.md':
+                    section('add_to_page', '"/index.html"', 'layout: pages/missing.pug\n'),
+            })
+            expect(validateSite({ cwd }).map((r) => [r.rule, r.file])).toEqual([
+                ['layout-unresolved', 'pages/about.md'],
+            ])
+        })
+    })
+
     describe('date-invalid', () => {
         const post = (frontmatter) =>
             `---\nlayout: pages/default.pug\ntitle: Post\n${frontmatter}---\n# Post\n`

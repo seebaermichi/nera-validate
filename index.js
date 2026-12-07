@@ -16,6 +16,7 @@ import {
 import { formatResults, formatOutputResults, OUTPUT_NOTE } from './src/format.js'
 import { validateOutput } from './src/output.js'
 import {
+    readPluginKey,
     readValidateYaml,
     readIgnore,
     isIgnored,
@@ -25,6 +26,10 @@ import {
 export { formatResults, formatOutputResults, OUTPUT_NOTE, validateOutput }
 
 const rel = (cwd, abs) => path.relative(cwd, abs).split(path.sep).join('/')
+
+// plugin-one-page's frontmatter key (`property_name` in `config/one-page.yaml`)
+// when the site does not set one.
+const DEFAULT_ONE_PAGE_KEY = 'add_to_page'
 
 // Any finding of severity 'error' makes the site invalid (a warning does not).
 export const hasErrors = (results) =>
@@ -160,6 +165,8 @@ function collectDateFindings(meta, raw, file, findings) {
  *     falls back to `app.lang`)
  *   - each page declares `layout` (layout-missing — a warning: the build would
  *     silently skip the page; `type: stack` pages of @nera-static/plugin-stacks
+ *     and @nera-static/plugin-one-page sections — pages whose one-page key
+ *     (`property_name` in config/one-page.yaml, default `add_to_page`) is set —
  *     are exempt, they have no layout on purpose)
  *   - the layout resolves through the theme-aware view chain (layout-unresolved)
  *   - every include/extends in the reachable pug graph resolves (include-unresolved)
@@ -218,6 +225,8 @@ export function validateSite({ cwd = process.cwd() } = {}) {
     const layoutCounts = new Map()
     const noLayout = []
     const pageData = createPageDataContext(model, cwd)
+    const onePageKey = readPluginKey(cwd, model.folders.config, 'one-page',
+        'property_name', DEFAULT_ONE_PAGE_KEY)
 
     // Pages are listed as core lists them: dot files and dot folders such as
     // `pages/.drafts/` are skipped, because the build never renders them.
@@ -251,6 +260,9 @@ export function validateSite({ cwd = process.cwd() } = {}) {
             // A plugin-stacks fragment is layout-less on purpose: the plugin
             // exposes it as `app.stacks` for other pages to embed.
             if (meta.type === 'stack') continue
+            // A plugin-one-page section is merged into the page its key names
+            // — the plugin's own filter: any truthy value.
+            if (meta[onePageKey]) continue
             const finding = {
                 file: rel(cwd, abs),
                 // The opening `---`: the key is missing, so the fence is the

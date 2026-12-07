@@ -65,7 +65,7 @@ or a `; ` — what to do about it, so it is actionable without this README.
 |---|---|---|
 | `yaml-parse` | error | `config/app.yaml` or a page's frontmatter does not parse |
 | `theme-unresolved` | error | a configured `theme:` cannot be resolved |
-| `layout-missing` | warning | a page has no `layout` — the build would skip it (not reported for `type: stack` pages); on line 1, the opening `---`, when the page has frontmatter |
+| `layout-missing` | warning | a page has no `layout` — the build would skip it (not reported for `type: stack` pages or `add_to_page` sections); on line 1, the opening `---`, when the page has frontmatter |
 | `layout-unresolved` | error | the `layout` does not resolve in the view/theme chain |
 | `date-invalid` | warning | a page's `createdAt`, `date`, `datePublished`, `published`, `updated`, `updatedAt`, `lastmod` or `dateModified` does not read as a date (`25.10.2026`, `2026-13-45`, `2026-02-30`) — the build would order and print the page by a bogus date, and sitemap, feed and structured-data drop it; write `YYYY-MM-DD` |
 | `page-data-type` | error | a page's `page_data` (`@nera-static/plugin-page-data`) is neither a data file name nor a list of names, or a list entry is no name |
@@ -107,10 +107,14 @@ checked.
 
 Some Markdown files have no `layout` on purpose — content fragments another
 page pulls in, drafts — and `layout-missing` would warn about each of them on
-every run. Stack pages are the exception: a page whose frontmatter sets exactly
-`type: stack` (the sections `@nera-static/plugin-stacks` collects) never gets
-`layout-missing`, whether or not the plugin is installed, so it needs no entry. List the
-others under `ignore` in `config/validate.yaml`:
+every run. Two kinds of page are the exception and need no entry, whether or
+not their plugin is installed: a page whose frontmatter sets exactly
+`type: stack` (the sections `@nera-static/plugin-stacks` collects), and a page
+whose frontmatter sets `add_to_page` to a non-empty value (the sections
+`@nera-static/plugin-one-page` merges into another page; when
+`config/one-page.yaml` renames the key with `property_name`, that key counts
+instead). Neither gets `layout-missing`. List the others under `ignore` in
+`config/validate.yaml`:
 
 ```yaml
 ignore:
