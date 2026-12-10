@@ -5,6 +5,42 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.13.0] - 2026-12-10
+
+### Added
+
+-   A `root` option for `validateSite({ cwd, root })` and
+    `validateOutput({ cwd, dir, root })`: nothing outside `root` is opened or
+    probed. A hosted run (Nera Pro, the MCP server) passes the checkout of the
+    user's repository, so a site cannot make the validator reveal whether a
+    file of the server exists or quote its lines.
+-   The rule `path-outside-root` (error): a page's `layout`, an
+    `include`/`extends` (also `include /../x`), a local `theme:` or
+    `NERA_THEME`, a `folders.<key>` in `config/app.yaml`, an output `dir`, or
+    a symbolic link to a file or folder (a page, a data file, a config file, a
+    template, a built HTML, CSS or JavaScript file) that leads outside `root`.
+    The message quotes the value as written, never the resolved path or
+    anything read, at the file and line where the path is set, or at the link.
+    An outside folder is reported once and then skipped; an output `dir`
+    outside is the only finding of `validateOutput`, with no "build first"
+    error. A theme installed as a package is trusted as a second root, so an
+    `npm link`ed or hoisted theme keeps working. `ignore:` in
+    `config/validate.yaml` cannot silence the rule.
+
+### Changed
+
+-   `root` defaults to `cwd`, so `nera validate`, `nera check` and
+    `nera build --check` check every site against its own folder. A site that
+    reaches outside it on purpose now gets a `path-outside-root` error: a local
+    `theme: ../shared`, an `include ../../shared/x`, a `public/` (or another
+    folder) that is a symbolic link to a deploy location outside the site.
+    Move the file or folder into the site, or install the shared theme as a
+    package.
+-   Requires `@nera-static/core` ^4.22.0 (its `root` option for
+    `resolveSiteModel` and `resolveTheme`, `ERR_NERA_OUTSIDE_ROOT`) and
+    `@nera-static/plugin-utils` ^1.13.0 (`isInsideReal` and
+    `walkFiles({ within })`).
+
 ## [1.12.0] - 2026-12-07
 
 ### Changed

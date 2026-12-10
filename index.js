@@ -11,8 +11,8 @@ import {
 } from './src/frontmatter.js'
 import { collectIncludeFindings } from './src/pug-refs.js'
 import {
-    OUTSIDE_ROOT_RULE, appKeyLine, checkFolder, createFileGate, createRootGuard,
-    outsideRoot,
+    OUTSIDE_ROOT_RULE, appKeyLine, checkFolder, collectLinkFindings, createFileGate,
+    createRootGuard, outsideRoot,
 } from './src/root.js'
 import {
     createPageDataContext,
@@ -134,28 +134,6 @@ function themeFinding(model, appYaml, lineOf) {
         severity: 'error',
         rule: outside ? OUTSIDE_ROOT_RULE : 'theme-unresolved',
         message: model.themeError,
-    }
-}
-
-// Links under the pages folder that lead out of the site: `walkFiles({
-// within })` skips them silently, so each is reported here, at the link. Only
-// the folder's own tree is listed: a link is never entered (Node's recursive
-// `readdirSync` would enter a linked folder), and the gate decides by the
-// link's real path, so nothing outside is listed or stat'ed. Dot entries are
-// left out, as core leaves them out of the build. A pages folder that does
-// not exist (or is no folder) has no links.
-function collectPageLinkFindings(folder, gate) {
-    let entries
-    try {
-        entries = fssync.readdirSync(folder, { withFileTypes: true })
-    } catch {
-        return
-    }
-    for (const entry of entries) {
-        if (entry.name.startsWith('.')) continue
-        const abs = path.join(folder, entry.name)
-        if (entry.isSymbolicLink()) gate(abs)
-        else if (entry.isDirectory()) collectPageLinkFindings(abs, gate)
     }
 }
 
@@ -312,7 +290,8 @@ export function validateSite({ cwd = process.cwd(), root = cwd } = {}) {
     )
     const onePageKey = readPluginKey(cwd, model.folders.config, 'one-page',
         'property_name', DEFAULT_ONE_PAGE_KEY, configGate)
-    if (pagesInside) collectPageLinkFindings(pagesDir, gate)
+    // Dot entries are left out, as core leaves them out of the build.
+    if (pagesInside) collectLinkFindings(pagesDir, gate)
 
     // Pages are listed as core lists them: dot files and dot folders such as
     // `pages/.drafts/` are skipped, because the build never renders them.

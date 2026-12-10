@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { tempDir, writeFiles } from '@nera-static/test-utils'
-import { validateSite } from '../index.js'
+import { validateOutput, validateSite } from '../index.js'
 
 // A site in `<base>/site` and, next to it, `<base>/outside`: files the
 // validator must never open, whose text must appear in no message.
@@ -20,6 +20,9 @@ const OUTSIDE_FILES = {
     'config/app.yaml': `name: [${SECRET}\n`,
     'config/validate.yaml': `ignore: [${SECRET}\n`,
     'config/one-page.yaml': `property_name: [${SECRET}\n`,
+    'config/canonical-links.yaml': `app_origin: [${SECRET}\n`,
+    'public/index.html': `<!DOCTYPE html>\n<html><body>${SECRET}</body></html>\n`,
+    'public/site.css': `body { color: red } /* ${SECRET} */\n`,
 }
 
 const VALID_SITE = {
@@ -35,10 +38,10 @@ const VALID_SITE = {
 // never be called with a path outside the site.
 const PROBES = ['existsSync', 'readFileSync', 'readdirSync', 'statSync']
 
-function validateWatched(options = { cwd }) {
+function validateWatched(options = { cwd }, validate = validateSite) {
     const spies = PROBES.map((name) => vi.spyOn(fs, name))
     try {
-        return validateSite(options)
+        return validate(options)
     } finally {
         const touched = spies.flatMap((spy) => spy.mock.calls.map((call) => String(call[0])))
             .filter((p) => path.resolve(cwd, p).startsWith(outside))
@@ -373,5 +376,133 @@ describe('validateSite — root', () => {
             'pages/index.md': '---\nlayout: link.pug\n---\n',
         })
         expect(validateWatched().map((r) => r.rule)).toEqual(['path-outside-root'])
+    })
+})
+
+// A built page clean for every default output rule.
+const BUILT_PAGE = '<!DOCTYPE html>\n<html lang="en">\n<head><title>T</title></head>\n' +
+    '<body><a href="#main">Skip</a><main id="main"><h1>Hi</h1></main>' +
+    '<footer><a href="/imprint.html">Imprint</a> <a href="/privacy.html">Privacy</a></footer>' +
+    '</body>\n</html>\n'
+
+describe('validateOutput — root', () => {
+    const checkOutput = (options = {}) => validateWatched({ cwd, ...options }, validateOutput)
+
+    beforeEach(() => {
+        writeFiles(cwd, { 'public/index.html': BUILT_PAGE })
+    })
+
+    it('checks clean output inside the site without a finding', () => {
+        expect(checkOutput()).toEqual([])
+    })
+
+    it('reports an output dir outside as the only finding, without listing it', () => {
+        const results = checkOutput({ dir: '../outside/public' })
+        expect(results).toEqual([{
+            file: '../outside/public',
+            line: null,
+            severity: 'error',
+            rule: 'path-outside-root',
+            message: 'the output folder `../outside/public` leads outside the ' +
+                'site — the validator does not read it; build into a folder ' +
+                'inside the site and check that one',
+        }])
+    })
+
+    it('reports a symlinked output folder once instead of "build first"', () => {
+        fs.rmSync(path.join(cwd, 'public'), { recursive: true })
+        fs.symlinkSync(path.join(outside, 'public'), path.join(cwd, 'public'))
+        expect(checkOutput()).toEqual([expect.objectContaining({
+            file: 'public', line: null, rule: 'path-outside-root',
+        })])
+    })
+
+    it('reports a symlinked HTML file at the link, unread, and checks the rest', () => {
+        fs.symlinkSync(path.join(outside, 'public/index.html'), path.join(cwd, 'public/about.html'))
+        const results = checkOutput()
+        expect(results).toEqual([{
+            file: 'public/about.html',
+            line: null,
+            severity: 'error',
+            rule: 'path-outside-root',
+            message: 'public/about.html leads outside the site through a ' +
+                'symbolic link — the validator does not read it; replace the ' +
+                'link with the file or folder itself',
+        }])
+        expectNoLeak(results)
+    })
+
+    it('reports a symlinked stylesheet at the link, unread', () => {
+        writeFiles(cwd, { 'config/validate.yaml': 'rules:\n  a11y-reduced-motion: warning\n' })
+        fs.symlinkSync(path.join(outside, 'public/site.css'), path.join(cwd, 'public/site.css'))
+        expect(checkOutput()).toEqual([expect.objectContaining({
+            file: 'public/site.css', line: null, rule: 'path-outside-root',
+        })])
+    })
+
+    it('returns the finding, not "build first", when the only HTML is a link out', () => {
+        fs.rmSync(path.join(cwd, 'public/index.html'))
+        fs.symlinkSync(path.join(outside, 'public/index.html'), path.join(cwd, 'public/index.html'))
+        expect(checkOutput()).toEqual([expect.objectContaining({
+            file: 'public/index.html', rule: 'path-outside-root',
+        })])
+    })
+
+    it('reports a symlinked config/validate.yaml at the link, unread', () => {
+        fs.symlinkSync(path.join(outside, 'config/validate.yaml'), path.join(cwd, 'config/validate.yaml'))
+        const results = checkOutput()
+        expect(results).toEqual([expect.objectContaining({
+            file: 'config/validate.yaml', line: null, rule: 'path-outside-root',
+        })])
+        expectNoLeak(results)
+    })
+
+    it('reports a symlinked canonical-links.yaml when it would give the origin', () => {
+        fs.symlinkSync(path.join(outside, 'config/canonical-links.yaml'),
+            path.join(cwd, 'config/canonical-links.yaml'))
+        const results = checkOutput()
+        expect(results).toEqual([expect.objectContaining({
+            file: 'config/canonical-links.yaml', line: null, rule: 'path-outside-root',
+        })])
+        expectNoLeak(results)
+    })
+
+    it('leaves canonical-links.yaml alone when app.yaml sets the origin', () => {
+        writeFiles(cwd, { 'config/app.yaml': 'name: Test\nlang: en\norigin: https://example.org\n' })
+        fs.symlinkSync(path.join(outside, 'config/canonical-links.yaml'),
+            path.join(cwd, 'config/canonical-links.yaml'))
+        expect(checkOutput()).toEqual([])
+    })
+
+    it('reports a symlinked source page at the link and reads no frontmatter', () => {
+        fs.symlinkSync(path.join(outside, 'pages/index.md'), path.join(cwd, 'pages/about.md'))
+        writeFiles(cwd, { 'public/about.html': BUILT_PAGE })
+        const results = checkOutput()
+        expect(results).toEqual([expect.objectContaining({
+            file: 'pages/about.md', line: null, rule: 'path-outside-root',
+        })])
+        expectNoLeak(results)
+    })
+
+    it('reports a symlinked config folder once and reads none of its files', () => {
+        fs.rmSync(path.join(cwd, 'config'), { recursive: true })
+        fs.symlinkSync(path.join(outside, 'config'), path.join(cwd, 'config'))
+        const results = checkOutput()
+        expect(results).toEqual([expect.objectContaining({
+            file: 'config', line: null, rule: 'path-outside-root',
+        })])
+        expectNoLeak(results)
+    })
+
+    it('cannot be silenced with ignore:', () => {
+        writeFiles(cwd, { 'config/validate.yaml': 'ignore:\n  path-outside-root: [public]\n' })
+        fs.symlinkSync(path.join(outside, 'public/index.html'), path.join(cwd, 'public/about.html'))
+        expect(outsideFindings(checkOutput())).toHaveLength(1)
+    })
+
+    it('allows an output folder inside a wider root', () => {
+        writeFiles(outside, { 'public/index.html': BUILT_PAGE })
+        const results = validateOutput({ cwd, dir: '../outside/public', root: base })
+        expect(outsideFindings(results)).toEqual([])
     })
 })

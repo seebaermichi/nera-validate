@@ -15,6 +15,9 @@ import {
     readIgnore,
     isIgnored,
 } from './config.js'
+import {
+    checkFolder, collectLinkFindings, createFileGate, createRootGuard, outsideRoot,
+} from './root.js'
 
 const rel = (cwd, abs) => path.relative(cwd, abs).split(path.sep).join('/')
 
@@ -75,10 +78,11 @@ function readAllowedHosts(config, file, findings) {
 // Read config/validate.yaml: rule levels over the rule defaults, the legal pages,
 // the allowed third-party hosts and the per-rule ignored paths. A missing file
 // means the defaults. A broken file or an unusable value is reported as a
-// finding and otherwise ignored.
-function loadConfig(cwd, configFolder, findings) {
+// finding and otherwise ignored. `gate` (src/root.js `createFileGate`) decides
+// whether the file may be opened.
+function loadConfig(cwd, configFolder, findings, gate) {
     const levels = Object.fromEntries(OUTPUT_RULES.map((r) => [r.id, r.level]))
-    const { config, file } = readValidateYaml(cwd, configFolder, findings)
+    const { config, file } = readValidateYaml(cwd, configFolder, findings, gate)
 
     for (const [id, level] of Object.entries(config.rules || {})) {
         if (!(id in levels)) continue // a rule from a later release, or a typo
@@ -120,12 +124,18 @@ function loadConfig(cwd, configFolder, findings) {
 // plugin-canonical-links resolves its origin: `origin` in config/app.yaml, else
 // `app_origin` in config/canonical-links.yaml. Null when neither is set or the
 // file does not parse — then only relative URLs count as the site's own.
-function ownHost(cwd, model) {
+// canonical-links.yaml is read only when `origin` is blank, and only when
+// `gate` lets it be opened.
+function ownHost(cwd, model, gate) {
+    const appOrigin = model.appConfig.origin
+    const blank = typeof appOrigin !== 'string' || !appOrigin.trim().replace(/\/+$/, '')
+    const canonical = path.resolve(cwd, model.folders.config, 'canonical-links.yaml')
+    if (blank && !gate(canonical)) return null
     let origin
     try {
         origin = resolveOrigin({
             cwd,
-            app: { origin: model.appConfig.origin, folders: { config: model.folders.config } },
+            app: { origin: appOrigin, folders: { config: model.folders.config } },
         })
     } catch {
         return null // a broken canonical-links.yaml is the plugin's to report
@@ -139,10 +149,11 @@ function ownHost(cwd, model) {
 
 // The source page of an output file — the inverse of core's `meta.href`
 // derivation (`pages/de/x.md` → `public/de/x.html`). Null for output with no
-// page behind it, such as plugin-generated tag pages.
-function sourcePage(outRel, pagesDir) {
+// page behind it, such as plugin-generated tag pages, and for a page that
+// leads outside the root (reported at its link, never probed).
+function sourcePage(outRel, pagesDir, guard) {
     const abs = path.join(pagesDir, outRel.replace(/\.html$/, '.md'))
-    return fssync.existsSync(abs) ? abs : null
+    return guard.exists(abs) ? abs : null
 }
 
 // The rule ids a page silences via `validate_ignore` in its frontmatter (a list
@@ -206,32 +217,80 @@ function collapse(findings) {
  * file. Results share validateSite's shape, plus `source` (the page behind the
  * output file, when there is one) and, on a collapsed finding, `files`.
  *
+ * Nothing outside `root` is read (path-outside-root, an error `ignore:`
+ * cannot silence): an output `dir` outside it is the only finding, and a
+ * built file, a source page or a config file (validate.yaml,
+ * canonical-links.yaml) that leads out through a symbolic link is reported at
+ * the link and left unread — as is a config or pages folder outside it.
+ *
+ * @param {object} [options]
+ * @param {string} [options.cwd=process.cwd()] the site
+ * @param {string} [options.dir='public'] the built output, relative to `cwd`
+ * @param {string} [options.root=cwd] the folder nothing may be read outside
+ *     of — a hosted run passes its checkout
  * @returns {Array<{file:string, line:number|null, severity:'error'|'warning',
  *                  rule:string, message:string, source?:string,
  *                  files?:Array<{file:string, line:number|null, source?:string}>}>}
  */
-export function validateOutput({ cwd = process.cwd(), dir = 'public' } = {}) {
+export function validateOutput({ cwd = process.cwd(), dir = 'public', root = cwd } = {}) {
+    const siteRoot = path.resolve(cwd, root)
+    const model = resolveSiteModel({ cwd, root: siteRoot })
+    const guard = createRootGuard({ cwd, root: siteRoot, model })
     const outDir = path.resolve(cwd, dir)
-    const htmlFiles = walkFiles(outDir, { ext: '.html', dotfiles: true }).sort()
+
+    // An output folder outside the root is the whole report: nothing in it is
+    // listed, and there is no "build first" error, which would tell whether
+    // it holds HTML.
+    if (!guard.inside(outDir)) {
+        return [outsideRoot(rel(cwd, outDir) || '.', null,
+            `the output folder \`${dir}\` leads outside the site — the ` +
+            'validator does not read it; build into a folder inside the ' +
+            'site and check that one')]
+    }
+
+    // Path findings come first and are never ignored. Built files are read by
+    // no build, so their gate names no build consequence.
+    const rootFindings = []
+    const gate = createFileGate({ guard, cwd }, rootFindings)
+    const outputGate = createFileGate({ guard, cwd, consequence: '' }, rootFindings)
+    collectLinkFindings(outDir, outputGate, { dotfiles: true })
+
+    const walk = (ext) => walkFiles(outDir, { ext, dotfiles: true, within: guard.root }).sort()
+    const htmlFiles = walk('.html')
     if (htmlFiles.length === 0) {
+        if (rootFindings.length) return rootFindings
         throw new Error(
             `no built HTML in ${rel(cwd, outDir) || '.'}/ — run \`nera build\` first`,
         )
     }
 
+    // A config folder outside is reported once and its files stay unread, as
+    // in validateSite; so is a pages folder, whose output then has no source.
+    const configInside = checkFolder({
+        guard, cwd, model, key: 'config', abs: path.resolve(cwd, model.folders.config),
+    }, rootFindings)
+    const configGate = configInside ? gate : () => false
+    // Core did not read an app.yaml outside; reported at the link.
+    if (model.appConfigOutsideRoot) {
+        configGate(path.resolve(cwd, model.folders.config, 'app.yaml'))
+    }
     const configFindings = []
-    const model = resolveSiteModel({ cwd })
-    const config = loadConfig(cwd, model.folders.config, configFindings)
+    const config = loadConfig(cwd, model.folders.config, configFindings, configGate)
     const { levels } = config
     const activeRules = OUTPUT_RULES.filter((r) => levels[r.id] !== 'off')
     const htmlRules = activeRules.filter((r) => r.kind !== 'css')
     const pagesDir = path.resolve(cwd, model.folders.pages)
+    const pagesInside = checkFolder(
+        { guard, cwd, model, key: 'pages', abs: pagesDir }, rootFindings,
+    )
+    if (pagesInside) collectLinkFindings(pagesDir, gate)
+    const pageGuard = pagesInside ? guard : { exists: () => false }
 
     // Parse every page first: some rules need the whole site (which pages are
     // the legal pages) before they can judge one page.
     const pages = htmlFiles.map((abs) => {
         const outRel = path.relative(outDir, abs)
-        const sourceAbs = sourcePage(outRel, pagesDir)
+        const sourceAbs = sourcePage(outRel, pagesDir, pageGuard)
         return {
             abs,
             source: sourceAbs ? rel(cwd, sourceAbs) : null,
@@ -242,7 +301,7 @@ export function validateOutput({ cwd = process.cwd(), dir = 'public' } = {}) {
     })
 
     const site = {
-        ownHost: ownHost(cwd, model),
+        ownHost: ownHost(cwd, model, configGate),
         allowedHosts: new Set(config.allowedHosts),
         legal: config.legal,
         legalPages: new Set(),
@@ -278,7 +337,7 @@ export function validateOutput({ cwd = process.cwd(), dir = 'public' } = {}) {
     ]
     for (const [ext, handler] of textPasses) {
         const rules = activeRules.filter(handler)
-        const files = rules.length ? walkFiles(outDir, { ext, dotfiles: true }).sort() : []
+        const files = rules.length ? walk(ext) : []
         for (const abs of files) {
             const text = fssync.readFileSync(abs, 'utf-8')
             for (const rule of rules) {
@@ -298,5 +357,5 @@ export function validateOutput({ cwd = process.cwd(), dir = 'public' } = {}) {
     // `ignore` in config/validate.yaml: drop findings on the listed paths
     // before collapsing, so the "on N pages" count matches what is reported.
     const kept = findings.filter((f) => !isIgnored(f, config.ignore))
-    return [...configFindings, ...collapse(kept)]
+    return [...rootFindings, ...configFindings, ...collapse(kept)]
 }

@@ -45,6 +45,27 @@ if (hasErrors(results)) process.exit(1)
 Nera CLI (`nera validate`) and the Nera Pro platform both call it, so they agree
 on what "valid" means.
 
+### Never reading outside the site: `root`
+
+```js
+validateSite({ cwd: checkout, root: checkout })   // root defaults to cwd
+```
+
+`validateSite` and `validateOutput` open and probe no file outside `root`
+(default: `cwd`). A path that leads out of it — a page's `layout: ../../x.pug`,
+an `include ../../../shared/x` or `include /../x`, a local `theme:` (or
+`NERA_THEME`) outside, a `folders.<key>` in `config/app.yaml` outside, or a
+symbolic link to a file or folder outside — is one `path-outside-root` error,
+and the file is never opened. The message quotes the value as written, never
+the resolved path or anything read from it, and names the file and line where
+the path is set (the page's `layout` line, the include line, the `theme:` or
+`folders.<key>` line), or the link itself. An outside folder is reported once
+and then skipped. A hosted run (Nera Pro, the MCP server) passes the checkout
+of the user's repository, so a site cannot make the validator reveal whether a
+file of the server exists. A theme installed as a package is trusted as a
+second root, so an `npm link`ed or hoisted theme keeps working. `ignore:` in
+`config/validate.yaml` cannot silence the rule.
+
 ### Result shape
 
 ```js
@@ -74,6 +95,7 @@ or a `; ` — what to do about it, so it is actionable without this README.
 | `page-data-language` | warning | on a site with two or more languages (`lang` plus the keys of `translations` in `config/app.yaml`), a language map in a named data file — a map whose keys are all site languages — lacks one of them (or holds `null` for it), so the plugin falls back to `app.lang`; once per data file, field path (`themes[].audience`) and language, at the first such map |
 | `include-unresolved` | error | an `include`/`extends` in the pug graph does not resolve |
 | `theme-shadowed` | warning | a `nera new` starter template hides the configured theme's file of the same name |
+| `path-outside-root` | error | a `layout`, an `include`/`extends`, a local theme, a configured folder or a symbolic link leads outside `root` (default: the site folder) — it is not read; see [`root`](#never-reading-outside-the-site-root). `ignore:` cannot silence it |
 
 **Pages are read as the build reads them.** The pages folder is walked and
 each page's frontmatter split and parsed with the same rules as
@@ -141,7 +163,7 @@ const results = validateOutput({ cwd: process.cwd() })   // reads public/
 console.log(formatOutputResults(results))
 ```
 
-`validateSite` reads the sources; `validateOutput({ cwd, dir = 'public' })`
+`validateSite` reads the sources; `validateOutput({ cwd, dir = 'public', root = cwd })`
 reads what the build produced — the HTML, CSS and JavaScript in `public/` — and
 looks for accessibility, privacy, legal-notice and structured-data problems a
 parser can decide.
@@ -149,6 +171,13 @@ Plugin hooks never see the finished page (the layout's `<html lang>`, navigation
 footer, loaded scripts and fonts), which is why this lives here and not in a
 plugin. It is read-only and throws "run `nera build` first" when the folder is
 missing or holds no HTML.
+
+Like `validateSite` it reads nothing outside
+[`root`](#never-reading-outside-the-site-root): an output `dir` outside it (or
+a `public/` that is a symbolic link out) is the one `path-outside-root`
+finding, with no "build first" error; a built HTML, CSS or JavaScript file, a
+source page or a config file (`validate.yaml`, `canonical-links.yaml`) that
+links out is reported at the link and left unread.
 
 **These are hints, not legal advice.** A message names what was found ("loads
 Google Fonts from fonts.googleapis.com — a third-party request that sends
