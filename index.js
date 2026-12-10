@@ -10,6 +10,9 @@ import {
 } from './src/frontmatter.js'
 import { collectIncludeFindings } from './src/pug-refs.js'
 import {
+    OUTSIDE_ROOT_RULE, checkFolder, createRootGuard, outsideRoot,
+} from './src/root.js'
+import {
     createPageDataContext,
     collectPageDataFindings,
 } from './src/page-data.js'
@@ -45,12 +48,13 @@ export const SCAFFOLD_MARKER = 'nera:scaffold-default'
 // of the same name, and the theme looks as if it does nothing. Flag only files
 // that still carry the scaffold marker: any other same-named file is a
 // deliberate override and must stay silent.
-function collectShadowFindings(model, cwd, findings) {
+function collectShadowFindings(model, cwd, guard, findings) {
     if (!model.theme) return
     const siteViews = model.roots[0]
-    for (const abs of walkFiles(siteViews, { ext: '.pug', dotfiles: true })) {
+    const walk = walkFiles(siteViews, { ext: '.pug', dotfiles: true, within: guard.root })
+    for (const abs of walk) {
         const relPath = path.relative(siteViews, abs)
-        if (!fssync.existsSync(path.join(model.theme.viewsRoot, relPath))) {
+        if (!guard.exists(path.join(model.theme.viewsRoot, relPath))) {
             continue
         }
         const lines = fssync.readFileSync(abs, 'utf-8').split('\n')
@@ -73,7 +77,8 @@ function collectShadowFindings(model, cwd, findings) {
 // Resolve a page's `layout` to an existing file through the layered chain.
 // Null if unresolved. Unlike an include, an extensionless layout gets no `.pug`:
 // the build hands resolveEntry's path straight to `pug.compileFile`, which
-// fails on `pages/default` even when `pages/default.pug` exists.
+// fails on `pages/default` even when `pages/default.pug` exists. The caller
+// has checked every path it probes against the root guard.
 function resolveLayout(layout, roots) {
     const entry = resolveEntry(layout, roots)
     return fssync.existsSync(entry) ? entry : null
@@ -83,15 +88,15 @@ function resolveLayout(layout, roots) {
 // value under each view root (site views, then theme views) — and the fix: the
 // missing `.pug` extension for an extensionless value, else the site's copy to
 // create.
-function layoutUnresolvedMessage(layout, model, cwd) {
+function layoutUnresolvedMessage(layout, roots, cwd, guard) {
     // A Set: a theme whose views are the site's own would list a path twice.
-    const looked = [...new Set(model.roots.map((root) => path.join(root, layout)))]
+    const looked = [...new Set(roots.map((root) => path.join(root, layout)))]
     const shown = looked.map((abs) => rel(cwd, abs))
     const what = `layout "${layout}" not found in views${
-        model.theme ? ' or theme' : ''
+        roots.length > 1 ? ' or theme' : ''
     } — looked for ${shown.join(', ')}`
     if (!path.extname(layout)) {
-        const exists = looked.some((abs) => fssync.existsSync(`${abs}.pug`))
+        const exists = looked.some((abs) => guard.exists(`${abs}.pug`))
         return `${what}; add the extension, \`layout: ${layout}.pug\`, since ` +
             'the build does not append `.pug` to a layout' +
             (exists ? '' : `, and create ${shown[0]}.pug`)
@@ -103,8 +108,14 @@ function layoutUnresolvedMessage(layout, model, cwd) {
 
 // Where a site's templates live, for messages: `theme/views`, plus the theme's
 // views folder when a theme is configured.
-const viewsText = (model, cwd) =>
-    model.roots.map((root) => rel(cwd, root)).join(' or ')
+const viewsText = (roots, cwd) =>
+    roots.map((root) => rel(cwd, root)).join(' or ')
+
+// `path-outside-root` for a `layout` that leaves the site.
+const layoutOutsideMessage = (layout, roots, cwd) =>
+    `\`layout: ${layout}\` leads outside the site — the validator does not ` +
+    'open it and the build would read a file the site does not hold; name a ' +
+    `template inside ${viewsText(roots, cwd)}`
 
 // The layout most pages use (the first one seen on a tie), as the example in
 // `layout-missing`. Null when no page has a layout that resolves.
@@ -172,17 +183,26 @@ function collectDateFindings(meta, raw, file, findings) {
  *   - every include/extends in the reachable pug graph resolves (include-unresolved)
  *   - no `nera new` starter template hides a theme file of the same name
  *     (theme-shadowed — a warning: the build uses the starter, not the theme)
+ *   - nothing leads outside `root` (path-outside-root): a `layout`, an
+ *     include/extends target, the views, pages or data folder, links
+ *     followed. Such a path is reported, never probed or read, and an outside
+ *     folder is skipped. A theme package is trusted as a second root.
  *
  * `ignore: { <rule-id>: [path, …] }` in config/validate.yaml silences a rule
  * on the listed files and folders — e.g. `layout-missing` on content fragments
- * another page includes, or on drafts.
+ * another page includes, or on drafts. It cannot silence `path-outside-root`.
  *
+ * @param {object} [options]
+ * @param {string} [options.cwd=process.cwd()] the site
+ * @param {string} [options.root=cwd] the folder nothing may be read outside
+ *     of — a hosted run passes its checkout
  * @returns {Array<{file:string, line:number|null, severity:'error'|'warning',
  *                  rule:string, message:string}>}
  */
-export function validateSite({ cwd = process.cwd() } = {}) {
+export function validateSite({ cwd = process.cwd(), root = cwd } = {}) {
     const findings = []
     const model = resolveSiteModel({ cwd })
+    const guard = createRootGuard({ cwd, root, model })
 
     // app.yaml lives under the config folder (which only comes from settings).
     const appYaml = `${model.folders.config.replace(/^\.\//, '')}/app.yaml`
@@ -210,7 +230,16 @@ export function validateSite({ cwd = process.cwd() } = {}) {
         })
     }
 
-    collectShadowFindings(model, cwd, findings)
+    // A configured folder, or a default one that is a link, may lead out of
+    // the site: reported once, then skipped (the page loop leaves out layout
+    // and include checks without the views folder). A local theme outside the
+    // site leaves the chain the same way.
+    const viewsInside = checkFolder(
+        { guard, cwd, model, key: 'views', abs: model.roots[0] }, findings,
+    )
+    const roots = model.roots.filter(guard.inside)
+    const themeInside = roots.length === model.roots.length
+    if (viewsInside && themeInside) collectShadowFindings(model, cwd, guard, findings)
 
     const configFindings = []
     const { config, file } = readValidateYaml(
@@ -225,12 +254,19 @@ export function validateSite({ cwd = process.cwd() } = {}) {
     const layoutCounts = new Map()
     const noLayout = []
     const pageData = createPageDataContext(model, cwd)
+    pageData.skip = !checkFolder(
+        { guard, cwd, model, key: 'data', abs: pageData.dataFolder }, findings,
+    )
+    const pagesInside = checkFolder(
+        { guard, cwd, model, key: 'pages', abs: pagesDir }, findings,
+    )
     const onePageKey = readPluginKey(cwd, model.folders.config, 'one-page',
         'property_name', DEFAULT_ONE_PAGE_KEY)
 
     // Pages are listed as core lists them: dot files and dot folders such as
     // `pages/.drafts/` are skipped, because the build never renders them.
-    for (const abs of walkFiles(pagesDir, { ext: '.md' })) {
+    const pages = pagesInside ? walkFiles(pagesDir, { ext: '.md', within: guard.root }) : []
+    for (const abs of pages) {
         const raw = fssync.readFileSync(abs, 'utf-8')
         const fm = splitFrontmatter(raw)
 
@@ -277,22 +313,33 @@ export function validateSite({ cwd = process.cwd() } = {}) {
             continue
         }
 
-        const entry = resolveLayout(meta.layout, model.roots)
+        // Without the views folder there is nothing to resolve against.
+        if (!viewsInside) continue
+
+        const value = String(meta.layout)
+        // Every path resolveEntry probes: the value below each view root.
+        if (!roots.every((r) => guard.inside(path.join(r, value)))) {
+            findings.push(outsideRoot(rel(cwd, abs),
+                frontmatterKeyLine(raw, 'layout'),
+                layoutOutsideMessage(value, roots, cwd)))
+            continue
+        }
+
+        const entry = resolveLayout(meta.layout, roots)
         if (!entry) {
             findings.push({
                 file: rel(cwd, abs),
                 line: frontmatterKeyLine(raw, 'layout'),
                 severity: 'error',
                 rule: 'layout-unresolved',
-                message: layoutUnresolvedMessage(String(meta.layout), model, cwd),
+                message: layoutUnresolvedMessage(value, roots, cwd, guard),
             })
             continue
         }
 
-        const value = String(meta.layout)
         layoutCounts.set(value, (layoutCounts.get(value) ?? 0) + 1)
 
-        collectIncludeFindings(entry, model.roots, cwd, visitedPug, findings)
+        collectIncludeFindings(entry, roots, cwd, guard, visitedPug, findings)
     }
 
     const example = mostUsed(layoutCounts)
@@ -300,7 +347,7 @@ export function validateSite({ cwd = process.cwd() } = {}) {
         finding.message =
             'page has no `layout` — the build skips it silently; add ' +
             (example ? `\`layout: ${example}\`` : 'a `layout:` key') +
-            ` to its frontmatter (a template in ${viewsText(model, cwd)}), ` +
+            ` to its frontmatter (a template in ${viewsText(roots, cwd)}), ` +
             'or, if it has none on purpose (a fragment or draft), add ' +
             `\`ignore: { layout-missing: [${finding.file}] }\` to ${file}`
     }
@@ -308,6 +355,7 @@ export function validateSite({ cwd = process.cwd() } = {}) {
     const ignore = readIgnore(config, file, configFindings)
     return [
         ...configFindings,
-        ...findings.filter((f) => !isIgnored(f, ignore)),
+        // `ignore:` never silences path-outside-root (src/root.js).
+        ...findings.filter((f) => f.rule === OUTSIDE_ROOT_RULE || !isIgnored(f, ignore)),
     ]
 }

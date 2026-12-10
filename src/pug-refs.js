@@ -1,7 +1,8 @@
 import fssync from 'node:fs'
 import path from 'node:path'
-import { makeLayeredResolver } from '@nera-static/core'
+import { defaultResolvePath, makeLayeredResolver } from '@nera-static/core'
 import { isInside } from '@nera-static/plugin-utils/urls'
+import { outsideRoot } from './root.js'
 
 const rel = (cwd, abs) => path.relative(cwd, abs).split(path.sep).join('/')
 
@@ -17,6 +18,21 @@ const layered = (rawTarget, sourceFile, roots) =>
     makeLayeredResolver(roots)(
         withPugExtension(rawTarget), sourceFile, { basedir: roots[0] },
     )
+
+// Every path the layered resolver may probe or return for `rawTarget`: Pug's
+// own path, and, when that lies below a view root, the same relative path
+// below each root. The guard checks them all before core's resolver probes
+// one, so a link out of the site is never followed — not even by
+// `existsSync`, whose answer would tell whether a file outside exists.
+function candidates(rawTarget, sourceFile, roots) {
+    const fallback = defaultResolvePath(
+        withPugExtension(rawTarget), sourceFile, { basedir: roots[0] },
+    )
+    const root = roots.find((r) => isInside(r, fallback))
+    if (!root) return [fallback]
+    const relative = path.relative(root, fallback)
+    return [fallback, ...roots.map((r) => path.join(r, relative))]
+}
 
 // Resolve a pug `include`/`extends` target the way the build does. Returns the
 // resolved absolute path, or null if nothing exists.
@@ -47,11 +63,20 @@ function unresolvedMessage(rawTarget, sourceFile, roots, cwd) {
 // target path. Pug directives sit at the start of a (possibly indented) line.
 const INCLUDE_RE = /^\s*(?:include(?::[^\s]+)?|extends)\s+(.+?)\s*$/
 
+// `path-outside-root` for a directive whose target leaves the site.
+const outsideMessage = (directive, roots, cwd) =>
+    `\`${directive}\` leads outside the site — the validator does not open ` +
+    'it and the build would read a file the site does not hold; include a ' +
+    `template inside ${rel(cwd, roots[0])} (relative to this file; a ` +
+    `leading \`/\` starts at ${rel(cwd, roots[0])})`
+
 // Walk a pug file's include/extends graph, pushing an `include-unresolved`
-// finding for every target that does not resolve. `visited` is shared across the
-// whole run so each pug file — and each unresolved reference — is reported once,
-// no matter how many pages share the layout, and cycles terminate.
-export function collectIncludeFindings(entryFile, roots, cwd, visited, findings) {
+// finding for every target that does not resolve, and a `path-outside-root`
+// one for every target that leaves the site (`guard`, src/root.js), which is
+// neither probed nor read. `visited` is shared across the whole run so each pug
+// file — and each unresolved reference — is reported once, no matter how many
+// pages share the layout, and cycles terminate.
+export function collectIncludeFindings(entryFile, roots, cwd, guard, visited, findings) {
     if (visited.has(entryFile)) return
     visited.add(entryFile)
 
@@ -67,6 +92,12 @@ export function collectIncludeFindings(entryFile, roots, cwd, visited, findings)
         if (!match) return
 
         const target = match[1]
+        if (!candidates(target, entryFile, roots).every(guard.inside)) {
+            findings.push(outsideRoot(
+                rel(cwd, entryFile), i + 1, outsideMessage(line.trim(), roots, cwd),
+            ))
+            return
+        }
         const resolved = resolveTarget(target, entryFile, roots)
         if (!resolved) {
             findings.push({
@@ -81,7 +112,7 @@ export function collectIncludeFindings(entryFile, roots, cwd, visited, findings)
 
         // Only pug templates have their own includes to follow.
         if (path.extname(resolved) === '.pug') {
-            collectIncludeFindings(resolved, roots, cwd, visited, findings)
+            collectIncludeFindings(resolved, roots, cwd, guard, visited, findings)
         }
     })
 }

@@ -46,6 +46,8 @@ export function createPageDataContext(model, cwd) {
         languages: siteLanguages(model.appConfig),
         fallback: textOr(lang, ''),
         cache: new Map(),
+        // Set by the caller when the data folder leads outside the site.
+        skip: false,
     }
 }
 
@@ -256,6 +258,8 @@ function namesOf(value, page) {
  * @param {Array<object>} findings
  */
 export function collectPageDataFindings(meta, raw, file, context, findings) {
+    // A data folder outside the site is reported once and read never.
+    if (context.skip) return
     if (!isPlainObject(meta) || meta[context.key] === undefined) return
     const line = frontmatterKeyLine(raw, escapeRegExp(context.key))
     const page = {
