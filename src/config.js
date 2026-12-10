@@ -11,7 +11,9 @@ const rel = (cwd, abs) => path.relative(cwd, abs).split(path.sep).join('/')
 // (`loadPluginConfig`) — or `fallback` when the file is missing, holds only
 // comments, does not parse, is no map or holds no non-blank text under `key`.
 // An invalid value is no finding here: the plugin warns about it at build.
-export function readPluginKey(cwd, configFolder, plugin, key, fallback) {
+// `gate` (src/root.js `createFileGate`) decides whether the file may be opened.
+export function readPluginKey(cwd, configFolder, plugin, key, fallback, gate = () => true) {
+    if (!gate(path.resolve(cwd, configFolder, `${plugin}.yaml`))) return fallback
     let config
     try {
         config = loadPluginConfig(plugin, { cwd, app: { folders: { config: configFolder } } })
@@ -47,11 +49,12 @@ export function yamlParseMessage(prefix, errorText, lineOffset = 0) {
 
 // Read config/validate.yaml, shared by validateSite and validateOutput. Returns
 // `{ config, file }` — `config` is `{}` when the file is missing, and also when
-// it does not parse, which is reported as a `yaml-parse` finding.
-export function readValidateYaml(cwd, configFolder, findings) {
+// it does not parse, which is reported as a `yaml-parse` finding, and when
+// `gate` (src/root.js `createFileGate`) does not let it be opened.
+export function readValidateYaml(cwd, configFolder, findings, gate = () => true) {
     const abs = path.resolve(cwd, configFolder, 'validate.yaml')
     const file = rel(cwd, abs)
-    if (!fssync.existsSync(abs)) return { config: {}, file }
+    if (!gate(abs) || !fssync.existsSync(abs)) return { config: {}, file }
     try {
         const config = YAML.parse(fssync.readFileSync(abs, 'utf-8')) || {}
         return { config: isPlainObject(config) ? config : {}, file }

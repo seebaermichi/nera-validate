@@ -116,12 +116,58 @@ function yamlKeyLine(abs, steps) {
     return line
 }
 
+// The site's config/app.yaml, absolute.
+const appYamlPath = (cwd, model) =>
+    path.resolve(cwd, model.folders.config, 'app.yaml')
+
 /**
- * Check a site folder (`views`, `pages`, `data`): true when it stays inside
- * the root, else one `path-outside-root` finding and false — the caller then
- * skips the folder instead of reporting every file it would have read. A
- * folder set in config/app.yaml is reported at its `folders.<key>` line; a
- * default folder that is a symbolic link out is reported at the link.
+ * The 1-based line of the key at `steps` in the site's config/app.yaml, or
+ * null when the file leads outside the root (it is never opened then), cannot
+ * be read or lacks the key.
+ *
+ * @param {{ guard: ReturnType<typeof createRootGuard>, cwd: string,
+ *     model: { folders: { config: string } } }} options
+ * @param {string[]} steps map keys, outermost first
+ * @returns {number|null}
+ */
+export function appKeyLine({ guard, cwd, model }, steps) {
+    const appYaml = appYamlPath(cwd, model)
+    return guard.inside(appYaml) ? yamlKeyLine(appYaml, steps) : null
+}
+
+/**
+ * The gate every file a run reads goes through: `gate(abs)` is true when the
+ * file stays inside the root and may be opened. Otherwise it is false, and the
+ * file is reported once, at itself with line null — it is a symbolic link, or
+ * lies below one, that leads out.
+ *
+ * @param {{ guard: ReturnType<typeof createRootGuard>, cwd: string }} options
+ * @param {Array<object>} findings
+ * @returns {(abs: string) => boolean}
+ */
+export function createFileGate({ guard, cwd }, findings) {
+    const reported = new Set()
+    return (abs) => {
+        if (guard.inside(abs)) return true
+        if (!reported.has(abs)) {
+            reported.add(abs)
+            const shown = rel(cwd, abs)
+            findings.push(outsideRoot(shown, null,
+                `${shown} leads outside the site through a symbolic link — ` +
+                'the validator does not read it and the build would read ' +
+                'what the site does not hold; replace the link with the file ' +
+                'or folder itself'))
+        }
+        return false
+    }
+}
+
+/**
+ * Check a site folder (`config`, `views`, `pages`, `data`): true when it
+ * stays inside the root, else one `path-outside-root` finding and false — the
+ * caller then skips the folder instead of reporting every file it would have
+ * read. A folder set in config/app.yaml is reported at its `folders.<key>`
+ * line; a default folder that is a symbolic link out is reported at the link.
  *
  * @param {object} options
  * @param {ReturnType<typeof createRootGuard>} options.guard
@@ -143,9 +189,8 @@ export function checkFolder({ guard, cwd, model, key, abs }, findings) {
             'the site does not hold; replace the link with the folder itself'))
         return false
     }
-    const appYaml = path.resolve(cwd, model.folders.config, 'app.yaml')
-    const line = guard.inside(appYaml) ? yamlKeyLine(appYaml, ['folders', key]) : null
-    findings.push(outsideRoot(rel(cwd, appYaml), line,
+    const appYaml = appYamlPath(cwd, model)
+    findings.push(outsideRoot(rel(cwd, appYaml), appKeyLine({ guard, cwd, model }, ['folders', key]),
         `\`folders.${key}: ${value}\` leads outside the site — the validator ` +
         `skips the ${key} folder and the build would read files the site ` +
         'does not hold; point it at a folder inside the site'))

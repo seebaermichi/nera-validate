@@ -2,6 +2,7 @@ import fssync from 'node:fs'
 import path from 'node:path'
 import YAML from 'yaml'
 import { resolveSiteModel, resolveEntry } from '@nera-static/core'
+import { themeSpec } from '@nera-static/core/theme'
 import { PUBLISHED_KEYS, UPDATED_KEYS, toDate } from '@nera-static/plugin-utils/dates'
 import { splitFrontmatter } from '@nera-static/plugin-utils/frontmatter'
 import { walkFiles } from '@nera-static/plugin-utils/files'
@@ -10,7 +11,8 @@ import {
 } from './src/frontmatter.js'
 import { collectIncludeFindings } from './src/pug-refs.js'
 import {
-    OUTSIDE_ROOT_RULE, checkFolder, createRootGuard, outsideRoot,
+    OUTSIDE_ROOT_RULE, appKeyLine, checkFolder, createFileGate, createRootGuard,
+    outsideRoot,
 } from './src/root.js'
 import {
     createPageDataContext,
@@ -117,6 +119,46 @@ const layoutOutsideMessage = (layout, roots, cwd) =>
     'open it and the build would read a file the site does not hold; name a ' +
     `template inside ${viewsText(roots, cwd)}`
 
+// Core's code for a local theme outside the `root` option (core 4.22.0).
+const ERR_OUTSIDE_ROOT = 'ERR_NERA_OUTSIDE_ROOT'
+
+// The theme error: `theme-unresolved`, or `path-outside-root` for a local
+// theme outside the root, at the `theme:` line of config/app.yaml — null when
+// the theme comes from NERA_THEME. Core's text already reads `<what> — <what
+// to do>` (core 4.18.1) and quotes the spec as written (core 4.22.0).
+function themeFinding(model, appYaml, lineOf) {
+    const outside = model.themeErrorCode === ERR_OUTSIDE_ROOT
+    return {
+        file: appYaml,
+        line: outside && !themeSpec({}, process.env) ? lineOf(['theme']) : null,
+        severity: 'error',
+        rule: outside ? OUTSIDE_ROOT_RULE : 'theme-unresolved',
+        message: model.themeError,
+    }
+}
+
+// Links under the pages folder that lead out of the site: `walkFiles({
+// within })` skips them silently, so each is reported here, at the link. Only
+// the folder's own tree is listed: a link is never entered (Node's recursive
+// `readdirSync` would enter a linked folder), and the gate decides by the
+// link's real path, so nothing outside is listed or stat'ed. Dot entries are
+// left out, as core leaves them out of the build. A pages folder that does
+// not exist (or is no folder) has no links.
+function collectPageLinkFindings(folder, gate) {
+    let entries
+    try {
+        entries = fssync.readdirSync(folder, { withFileTypes: true })
+    } catch {
+        return
+    }
+    for (const entry of entries) {
+        if (entry.name.startsWith('.')) continue
+        const abs = path.join(folder, entry.name)
+        if (entry.isSymbolicLink()) gate(abs)
+        else if (entry.isDirectory()) collectPageLinkFindings(abs, gate)
+    }
+}
+
 // The layout most pages use (the first one seen on a tie), as the example in
 // `layout-missing`. Null when no page has a layout that resolves.
 function mostUsed(counts) {
@@ -184,9 +226,12 @@ function collectDateFindings(meta, raw, file, findings) {
  *   - no `nera new` starter template hides a theme file of the same name
  *     (theme-shadowed — a warning: the build uses the starter, not the theme)
  *   - nothing leads outside `root` (path-outside-root): a `layout`, an
- *     include/extends target, the views, pages or data folder, links
- *     followed. Such a path is reported, never probed or read, and an outside
- *     folder is skipped. A theme package is trusted as a second root.
+ *     include/extends target, a local theme (`theme:` or NERA_THEME), the
+ *     config, views, pages or data folder, and — through a symbolic link — a
+ *     page, a data file or a config file (app.yaml, validate.yaml,
+ *     one-page.yaml, page-data.yaml), links followed. Such a path is
+ *     reported, never probed or read, and an outside folder is skipped. A
+ *     theme package is trusted as a second root.
  *
  * `ignore: { <rule-id>: [path, …] }` in config/validate.yaml silences a rule
  * on the listed files and folders — e.g. `layout-missing` on content fragments
@@ -201,11 +246,22 @@ function collectDateFindings(meta, raw, file, findings) {
  */
 export function validateSite({ cwd = process.cwd(), root = cwd } = {}) {
     const findings = []
-    const model = resolveSiteModel({ cwd })
-    const guard = createRootGuard({ cwd, root, model })
+    const siteRoot = path.resolve(cwd, root)
+    const model = resolveSiteModel({ cwd, root: siteRoot })
+    const guard = createRootGuard({ cwd, root: siteRoot, model })
+    const gate = createFileGate({ guard, cwd }, findings)
 
     // app.yaml lives under the config folder (which only comes from settings).
     const appYaml = `${model.folders.config.replace(/^\.\//, '')}/app.yaml`
+
+    // A config folder outside the site is reported once; its files then stay
+    // unread without a finding each. A symlinked file in it is reported at
+    // the link (core did not read an app.yaml outside).
+    const configInside = checkFolder({
+        guard, cwd, model, key: 'config', abs: path.resolve(cwd, model.folders.config),
+    }, findings)
+    const configGate = configInside ? gate : () => false
+    if (model.appConfigOutsideRoot) configGate(path.resolve(cwd, appYaml))
 
     if (model.appConfigError) {
         findings.push({
@@ -220,30 +276,24 @@ export function validateSite({ cwd = process.cwd(), root = cwd } = {}) {
     }
 
     if (model.themeError) {
-        findings.push({
-            file: appYaml,
-            line: null,
-            severity: 'error',
-            rule: 'theme-unresolved',
-            // Core's text already reads `<what> — <what to do>` (core 4.18.1).
-            message: model.themeError,
-        })
+        findings.push(themeFinding(model, appYaml,
+            (steps) => appKeyLine({ guard, cwd, model }, steps)))
     }
 
     // A configured folder, or a default one that is a link, may lead out of
     // the site: reported once, then skipped (the page loop leaves out layout
-    // and include checks without the views folder). A local theme outside the
-    // site leaves the chain the same way.
+    // and include checks without the views folder). Core leaves a local theme
+    // outside the site out of the chain (reported above), and a package
+    // theme is the guard's second root, so every root in it is inside.
     const viewsInside = checkFolder(
         { guard, cwd, model, key: 'views', abs: model.roots[0] }, findings,
     )
-    const roots = model.roots.filter(guard.inside)
-    const themeInside = roots.length === model.roots.length
-    if (viewsInside && themeInside) collectShadowFindings(model, cwd, guard, findings)
+    const roots = model.roots
+    if (viewsInside) collectShadowFindings(model, cwd, guard, findings)
 
     const configFindings = []
     const { config, file } = readValidateYaml(
-        cwd, model.folders.config, configFindings,
+        cwd, model.folders.config, configFindings, configGate,
     )
 
     const pagesDir = path.resolve(cwd, model.folders.pages)
@@ -253,7 +303,7 @@ export function validateSite({ cwd = process.cwd(), root = cwd } = {}) {
     // the example, so it is written once every page has been read.
     const layoutCounts = new Map()
     const noLayout = []
-    const pageData = createPageDataContext(model, cwd)
+    const pageData = createPageDataContext(model, cwd, { gate, configGate })
     pageData.skip = !checkFolder(
         { guard, cwd, model, key: 'data', abs: pageData.dataFolder }, findings,
     )
@@ -261,7 +311,8 @@ export function validateSite({ cwd = process.cwd(), root = cwd } = {}) {
         { guard, cwd, model, key: 'pages', abs: pagesDir }, findings,
     )
     const onePageKey = readPluginKey(cwd, model.folders.config, 'one-page',
-        'property_name', DEFAULT_ONE_PAGE_KEY)
+        'property_name', DEFAULT_ONE_PAGE_KEY, configGate)
+    if (pagesInside) collectPageLinkFindings(pagesDir, gate)
 
     // Pages are listed as core lists them: dot files and dot folders such as
     // `pages/.drafts/` are skipped, because the build never renders them.

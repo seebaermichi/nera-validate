@@ -17,6 +17,9 @@ const OUTSIDE_FILES = {
     'views/pages/default.pug': 'extends ../layouts/layout\n',
     'pages/index.md': `---\nlayout: [${SECRET}\n---\n`,
     'data/team.yaml': `name: [${SECRET}\n`,
+    'config/app.yaml': `name: [${SECRET}\n`,
+    'config/validate.yaml': `ignore: [${SECRET}\n`,
+    'config/one-page.yaml': `property_name: [${SECRET}\n`,
 }
 
 const VALID_SITE = {
@@ -185,10 +188,131 @@ describe('validateSite — root', () => {
         expect(results[0].message).toContain('`folders.data: ../outside/data`')
     })
 
-    it('never reads a symlinked page file that leads outside the site', () => {
+    it('reports a symlinked page file that leads outside at the link, unread', () => {
+        // The target's frontmatter does not parse: a read would quote it.
         fs.symlinkSync(path.join(outside, 'pages/index.md'), path.join(cwd, 'pages/linked.md'))
         const results = validateWatched()
-        expect(results.filter((r) => r.rule === 'yaml-parse')).toEqual([])
+        expect(results).toEqual([{
+            file: 'pages/linked.md',
+            line: null,
+            severity: 'error',
+            rule: 'path-outside-root',
+            message: 'pages/linked.md leads outside the site through a ' +
+                'symbolic link — the validator does not read it and the ' +
+                'build would read what the site does not hold; replace the ' +
+                'link with the file or folder itself',
+        }])
+        expectNoLeak(results)
+    })
+
+    it('reports a symlinked folder in the pages folder once, at the link', () => {
+        // A link inside the outside folder must not be listed through it.
+        fs.symlinkSync(path.join(outside, 'secret.pug'), path.join(outside, 'pages/inner.md'))
+        fs.symlinkSync(path.join(outside, 'pages'), path.join(cwd, 'pages/blog'))
+        const results = validateWatched()
+        expect(results).toEqual([expect.objectContaining({
+            file: 'pages/blog', line: null, rule: 'path-outside-root',
+        })])
+    })
+
+    it('leaves a link in a dot folder of the pages folder alone', () => {
+        fs.mkdirSync(path.join(cwd, 'pages/.drafts'))
+        fs.symlinkSync(path.join(outside, 'pages/index.md'), path.join(cwd, 'pages/.drafts/x.md'))
+        expect(validateWatched()).toEqual([])
+    })
+
+    it('reports a local theme outside at the theme line, without probing it', () => {
+        writeFiles(cwd, { 'config/app.yaml': 'name: Test\ntheme: ../outside\n' })
+        const results = validateWatched()
+        expect(results).toEqual([{
+            file: 'config/app.yaml',
+            line: 2,
+            severity: 'error',
+            rule: 'path-outside-root',
+            message: 'theme: "../outside" points outside the site folder — ' +
+                'keep a local theme inside the site, or install it as a ' +
+                'package and set `theme:` in config/app.yaml (or NERA_THEME) ' +
+                'to its name',
+        }])
+    })
+
+    it('reports a local theme outside from NERA_THEME without a line', () => {
+        vi.stubEnv('NERA_THEME', '../outside')
+        try {
+            const results = validateWatched()
+            expect(results).toEqual([expect.objectContaining({
+                file: 'config/app.yaml', line: null, rule: 'path-outside-root',
+            })])
+            expect(results[0].message).toContain('theme: "../outside"')
+        } finally {
+            vi.unstubAllEnvs()
+        }
+    })
+
+    it('keeps an npm-linked theme package working (a trusted second root)', () => {
+        const linked = path.join(base, 'linked-theme')
+        writeFiles(linked, {
+            'package.json': '{ "name": "@nera-static/theme-linked", "version": "1.0.0" }\n',
+            'views/pages/themed.pug': 'html\n  body\n    include ../partials/x\n',
+            'views/partials/x.pug': 'p x\n',
+        })
+        fs.mkdirSync(path.join(cwd, 'node_modules/@nera-static'), { recursive: true })
+        fs.symlinkSync(linked, path.join(cwd, 'node_modules/@nera-static/theme-linked'))
+        writeFiles(cwd, {
+            'config/app.yaml': 'name: Test\ntheme: linked\n',
+            'pages/index.md': '---\nlayout: pages/themed.pug\n---\n',
+        })
+        expect(validateWatched()).toEqual([])
+    })
+
+    it('reports a symlinked config/validate.yaml at the link, unread', () => {
+        fs.symlinkSync(path.join(outside, 'config/validate.yaml'), path.join(cwd, 'config/validate.yaml'))
+        const results = validateWatched()
+        expect(results).toEqual([expect.objectContaining({
+            file: 'config/validate.yaml', line: null, rule: 'path-outside-root',
+        })])
+        expectNoLeak(results)
+    })
+
+    it('reports a symlinked config/one-page.yaml at the link, unread', () => {
+        fs.symlinkSync(path.join(outside, 'config/one-page.yaml'), path.join(cwd, 'config/one-page.yaml'))
+        const results = validateWatched()
+        expect(results).toEqual([expect.objectContaining({
+            file: 'config/one-page.yaml', line: null, rule: 'path-outside-root',
+        })])
+    })
+
+    it('reports a symlinked config/app.yaml at the link, unread', () => {
+        fs.rmSync(path.join(cwd, 'config/app.yaml'))
+        fs.symlinkSync(path.join(outside, 'config/app.yaml'), path.join(cwd, 'config/app.yaml'))
+        const results = validateWatched()
+        expect(results).toEqual([expect.objectContaining({
+            file: 'config/app.yaml', line: null, rule: 'path-outside-root',
+        })])
+        expectNoLeak(results)
+    })
+
+    it('reports a symlinked config folder once and reads none of its files', () => {
+        fs.rmSync(path.join(cwd, 'config'), { recursive: true })
+        fs.symlinkSync(path.join(outside, 'config'), path.join(cwd, 'config'))
+        const results = validateWatched()
+        expect(results).toEqual([expect.objectContaining({
+            file: 'config', line: null, rule: 'path-outside-root',
+        })])
+        expectNoLeak(results)
+    })
+
+    it('reports a symlinked data file once, at the link, and not as missing', () => {
+        fs.mkdirSync(path.join(cwd, 'data'))
+        fs.symlinkSync(path.join(outside, 'data/team.yaml'), path.join(cwd, 'data/team.yaml'))
+        writeFiles(cwd, {
+            'pages/index.md': '---\nlayout: pages/default.pug\npage_data: team\n---\n',
+            'pages/about.md': '---\nlayout: pages/default.pug\npage_data: [team]\n---\n',
+        })
+        const results = validateWatched()
+        expect(results).toEqual([expect.objectContaining({
+            file: 'data/team.yaml', line: null, rule: 'path-outside-root',
+        })])
         expectNoLeak(results)
     })
 

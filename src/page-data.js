@@ -29,18 +29,22 @@ const show = (value) => JSON.stringify(value) ?? String(value)
  * frontmatter key, the absolute data folder (`folders.data` in
  * `config/app.yaml`, default `data`) and the cache that keeps each data file
  * read and parsed once, and its `page-data-invalid` finding reported once.
+ * `gate` (src/root.js `createFileGate`) decides whether a file may be opened:
+ * config/page-data.yaml and every data file.
  *
  * @param {{ appConfig?: object, folders: { config: string } }} model
  * @param {string} cwd
+ * @param {{ gate?: (abs: string) => boolean, configGate?: (abs: string) => boolean }} [gates]
  */
-export function createPageDataContext(model, cwd) {
+export function createPageDataContext(model, cwd, { gate = () => true, configGate = gate } = {}) {
     const folder = model.appConfig?.folders?.data
     const dataFolder = path.resolve(cwd, textOr(folder, DEFAULT_DATA_FOLDER))
     const lang = model.appConfig?.lang
     return {
         cwd,
         key: readPluginKey(cwd, model.folders.config, 'page-data',
-            'frontmatter_key', DEFAULT_FRONTMATTER_KEY),
+            'frontmatter_key', DEFAULT_FRONTMATTER_KEY, configGate),
+        gate,
         dataFolder,
         folderLabel: rel(cwd, dataFolder) || '.',
         languages: siteLanguages(model.appConfig),
@@ -171,10 +175,12 @@ export function resolveDataName(dataFolder, name) {
 // Read and parse the data file at `base` (`.yaml`, else `.yml`), as the
 // plugin's loader does: a file that exists but cannot be read stops the
 // search, it does not fall through to `.yml`. An empty or comment-only file
-// parses to `null`, a valid empty data set.
-function readDataFile(base) {
+// parses to `null`, a valid empty data set. A file the gate stops (it leads
+// outside the site, and the gate has reported it) stops the search unread.
+function readDataFile(base, gate) {
     for (const extension of EXTENSIONS) {
         const abs = base + extension
+        if (!gate(abs)) return { ok: false, reason: 'outside', abs }
         let text
         try {
             text = fssync.readFileSync(abs, 'utf-8')
@@ -201,7 +207,7 @@ function readDataFile(base) {
 // wrong with it, every later page naming the file shares those findings.
 function loadDataFile(context, base, findings) {
     if (context.cache.has(base)) return context.cache.get(base)
-    const result = readDataFile(base)
+    const result = readDataFile(base, context.gate)
     context.cache.set(base, result)
     const file = rel(context.cwd, result.abs)
     if (result.ok) {
