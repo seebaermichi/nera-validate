@@ -16,7 +16,7 @@ import {
     isIgnored,
 } from './config.js'
 import {
-    checkFolder, collectLinkFindings, createFileGate, createRootGuard, outsideRoot,
+    checkFolder, createFileGate, createRootGuard, gateCoreConfig, outsideRoot,
 } from './root.js'
 
 const rel = (cwd, abs) => path.relative(cwd, abs).split(path.sep).join('/')
@@ -248,14 +248,13 @@ export function validateOutput({ cwd = process.cwd(), dir = 'public', root = cwd
             'site and check that one')]
     }
 
-    // Path findings come first and are never ignored. Built files are read by
-    // no build, so their gate names no build consequence.
+    // Path findings come first and are never ignored. The output folder is
+    // listed once: every link out in it is reported at the link (`onSkip`),
+    // whatever its extension.
     const rootFindings = []
     const gate = createFileGate({ guard, cwd }, rootFindings)
-    const outputGate = createFileGate({ guard, cwd, consequence: '' }, rootFindings)
-    collectLinkFindings(outDir, outputGate, { dotfiles: true })
-
-    const walk = (ext) => walkFiles(outDir, { ext, dotfiles: true, within: guard.root }).sort()
+    const outFiles = walkFiles(outDir, { dotfiles: true, within: guard.root, onSkip: gate }).sort()
+    const walk = (ext) => outFiles.filter((abs) => path.extname(abs) === ext)
     const htmlFiles = walk('.html')
     if (htmlFiles.length === 0) {
         if (rootFindings.length) return rootFindings
@@ -270,10 +269,8 @@ export function validateOutput({ cwd = process.cwd(), dir = 'public', root = cwd
         guard, cwd, model, key: 'config', abs: path.resolve(cwd, model.folders.config),
     }, rootFindings)
     const configGate = configInside ? gate : () => false
-    // Core did not read an app.yaml outside; reported at the link.
-    if (model.appConfigOutsideRoot) {
-        configGate(path.resolve(cwd, model.folders.config, 'app.yaml'))
-    }
+    // Core did not read an app.yaml or theme.yaml outside; reported at the link.
+    gateCoreConfig({ cwd, model }, configGate)
     const configFindings = []
     const config = loadConfig(cwd, model.folders.config, configFindings, configGate)
     const { levels } = config
@@ -283,7 +280,8 @@ export function validateOutput({ cwd = process.cwd(), dir = 'public', root = cwd
     const pagesInside = checkFolder(
         { guard, cwd, model, key: 'pages', abs: pagesDir }, rootFindings,
     )
-    if (pagesInside) collectLinkFindings(pagesDir, gate)
+    // Only listed to report its links out, like validateSite's page walk.
+    if (pagesInside) walkFiles(pagesDir, { ext: '.md', within: guard.root, onSkip: gate })
     const pageGuard = pagesInside ? guard : { exists: () => false }
 
     // Parse every page first: some rules need the whole site (which pages are

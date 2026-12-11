@@ -17,8 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 -   The rule `path-outside-root` (error): a page's `layout`, an
     `include`/`extends` (also `include /../x`), a local `theme:` or
     `NERA_THEME`, a `folders.<key>` in `config/app.yaml`, an output `dir`, or
-    a symbolic link to a file or folder (a page, a data file, a config file, a
-    template, a built HTML, CSS or JavaScript file) that leads outside `root`.
+    a symbolic link to a file or folder (a page or any other file in the
+    pages folder, a data file, a config file such as `app.yaml` or
+    `theme.yaml`, a template, a built HTML, CSS or JavaScript file) that leads
+    outside `root`, also below a folder link that stays inside.
     The message quotes the value as written, never the resolved path or
     anything read, at the file and line where the path is set, or at the link.
     An outside folder is reported once and then skipped; an output `dir`
@@ -38,8 +40,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     package.
 -   Requires `@nera-static/core` ^4.22.0 (its `root` option for
     `resolveSiteModel` and `resolveTheme`, `ERR_NERA_OUTSIDE_ROOT`) and
-    `@nera-static/plugin-utils` ^1.13.0 (`isInsideReal` and
-    `walkFiles({ within })`).
+    `@nera-static/plugin-utils` ^1.14.0 (`isInsideReal` and
+    `walkFiles({ within, onSkip })`).
+-   The pages folder is listed as core lists it: a folder link that stays
+    inside the site is followed, so the pages below it are checked too.
 
 ## [1.12.0] - 2026-12-07
 

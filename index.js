@@ -11,7 +11,7 @@ import {
 } from './src/frontmatter.js'
 import { collectIncludeFindings } from './src/pug-refs.js'
 import {
-    OUTSIDE_ROOT_RULE, appKeyLine, checkFolder, collectLinkFindings, createFileGate,
+    OUTSIDE_ROOT_RULE, appKeyLine, checkFolder, createFileGate, gateCoreConfig,
     createRootGuard, outsideRoot,
 } from './src/root.js'
 import {
@@ -234,12 +234,12 @@ export function validateSite({ cwd = process.cwd(), root = cwd } = {}) {
 
     // A config folder outside the site is reported once; its files then stay
     // unread without a finding each. A symlinked file in it is reported at
-    // the link (core did not read an app.yaml outside).
+    // the link (core did not read an app.yaml or theme.yaml outside).
     const configInside = checkFolder({
         guard, cwd, model, key: 'config', abs: path.resolve(cwd, model.folders.config),
     }, findings)
     const configGate = configInside ? gate : () => false
-    if (model.appConfigOutsideRoot) configGate(path.resolve(cwd, appYaml))
+    gateCoreConfig({ cwd, model }, configGate)
 
     if (model.appConfigError) {
         findings.push({
@@ -290,12 +290,13 @@ export function validateSite({ cwd = process.cwd(), root = cwd } = {}) {
     )
     const onePageKey = readPluginKey(cwd, model.folders.config, 'one-page',
         'property_name', DEFAULT_ONE_PAGE_KEY, configGate)
-    // Dot entries are left out, as core leaves them out of the build.
-    if (pagesInside) collectLinkFindings(pagesDir, gate)
-
     // Pages are listed as core lists them: dot files and dot folders such as
     // `pages/.drafts/` are skipped, because the build never renders them.
-    const pages = pagesInside ? walkFiles(pagesDir, { ext: '.md', within: guard.root }) : []
+    // Every link out below the folder, a page or not, is reported at the link
+    // and left unread (`onSkip`).
+    const pages = pagesInside
+        ? walkFiles(pagesDir, { ext: '.md', within: guard.root, onSkip: gate })
+        : []
     for (const abs of pages) {
         const raw = fssync.readFileSync(abs, 'utf-8')
         const fm = splitFrontmatter(raw)

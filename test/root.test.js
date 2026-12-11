@@ -200,11 +200,37 @@ describe('validateSite — root', () => {
             line: null,
             severity: 'error',
             rule: 'path-outside-root',
-            message: 'pages/linked.md leads outside the site through a ' +
-                'symbolic link — the validator does not read it and the ' +
-                'build would read what the site does not hold; replace the ' +
+            message: 'pages/linked.md points outside the site through a ' +
+                'symbolic link — the validator does not read it; replace the ' +
                 'link with the file or folder itself',
         }])
+        expectNoLeak(results)
+    })
+
+    it('reports a link out to a file that is no page, without saying the build reads it', () => {
+        fs.symlinkSync(path.join(outside, 'secret.pug'), path.join(cwd, 'pages/x.png'))
+        expect(validateWatched()).toEqual([{
+            file: 'pages/x.png',
+            line: null,
+            severity: 'error',
+            rule: 'path-outside-root',
+            message: 'pages/x.png points outside the site through a symbolic ' +
+                'link — the validator does not read it; replace the link with ' +
+                'the file or folder itself',
+        }])
+    })
+
+    it('reports a link out below an inside folder link once, under the first link', () => {
+        // Two inside links to one folder that holds a link out: the walk
+        // follows both, and the link out is reported once.
+        writeFiles(cwd, { 'content/blog/post.md': '---\nlayout: pages/default.pug\n---\n' })
+        fs.symlinkSync(path.join(outside, 'pages/index.md'), path.join(cwd, 'content/blog/secret.md'))
+        fs.symlinkSync(path.join(cwd, 'content/blog'), path.join(cwd, 'pages/a'))
+        fs.symlinkSync(path.join(cwd, 'content/blog'), path.join(cwd, 'pages/b'))
+        const results = validateWatched()
+        expect(results).toEqual([expect.objectContaining({
+            file: 'pages/a/secret.md', line: null, rule: 'path-outside-root',
+        })])
         expectNoLeak(results)
     })
 
@@ -319,6 +345,24 @@ describe('validateSite — root', () => {
         expectNoLeak(results)
     })
 
+    it('reports a symlinked config/theme.yaml at the link when there is a theme', () => {
+        writeFiles(cwd, {
+            'config/app.yaml': 'name: Test\ntheme: ./my-theme\n',
+            'my-theme/views/layouts/layout.pug': 'html\n  body\n    block content\n',
+        })
+        fs.symlinkSync(path.join(outside, 'config/app.yaml'), path.join(cwd, 'config/theme.yaml'))
+        const results = validateWatched()
+        expect(results).toEqual([expect.objectContaining({
+            file: 'config/theme.yaml', line: null, rule: 'path-outside-root',
+        })])
+        expectNoLeak(results)
+    })
+
+    it('leaves a symlinked config/theme.yaml alone without a theme (nothing reads it)', () => {
+        fs.symlinkSync(path.join(outside, 'config/app.yaml'), path.join(cwd, 'config/theme.yaml'))
+        expect(validateWatched()).toEqual([])
+    })
+
     it('does not follow a link in the theme views when looking for shadowed files', () => {
         writeFiles(cwd, {
             'config/app.yaml': 'name: Test\ntheme: ./my-theme\n',
@@ -425,7 +469,7 @@ describe('validateOutput — root', () => {
             line: null,
             severity: 'error',
             rule: 'path-outside-root',
-            message: 'public/about.html leads outside the site through a ' +
+            message: 'public/about.html points outside the site through a ' +
                 'symbolic link — the validator does not read it; replace the ' +
                 'link with the file or folder itself',
         }])
@@ -437,6 +481,37 @@ describe('validateOutput — root', () => {
         fs.symlinkSync(path.join(outside, 'public/site.css'), path.join(cwd, 'public/site.css'))
         expect(checkOutput()).toEqual([expect.objectContaining({
             file: 'public/site.css', line: null, rule: 'path-outside-root',
+        })])
+    })
+
+    it('reports a link out below an inside folder link in the output, once', () => {
+        writeFiles(cwd, { 'built/blog/post.html': BUILT_PAGE })
+        fs.symlinkSync(path.join(outside, 'public/index.html'), path.join(cwd, 'built/blog/secret.html'))
+        fs.symlinkSync(path.join(cwd, 'built/blog'), path.join(cwd, 'public/blog'))
+        const results = checkOutput()
+        expect(results).toEqual([expect.objectContaining({
+            file: 'public/blog/secret.html', line: null, rule: 'path-outside-root',
+        })])
+        expectNoLeak(results)
+    })
+
+    it('reports a link out below an inside folder link in the pages folder, once', () => {
+        fs.mkdirSync(path.join(cwd, 'content'))
+        fs.symlinkSync(path.join(outside, 'pages/index.md'), path.join(cwd, 'content/secret.md'))
+        fs.symlinkSync(path.join(cwd, 'content'), path.join(cwd, 'pages/blog'))
+        expect(checkOutput()).toEqual([expect.objectContaining({
+            file: 'pages/blog/secret.md', line: null, rule: 'path-outside-root',
+        })])
+    })
+
+    it('reports a symlinked config/theme.yaml at the link when there is a theme', () => {
+        writeFiles(cwd, {
+            'config/app.yaml': 'name: Test\nlang: en\ntheme: ./my-theme\n',
+            'my-theme/views/layouts/layout.pug': 'html\n  body\n    block content\n',
+        })
+        fs.symlinkSync(path.join(outside, 'config/app.yaml'), path.join(cwd, 'config/theme.yaml'))
+        expect(checkOutput()).toEqual([expect.objectContaining({
+            file: 'config/theme.yaml', line: null, rule: 'path-outside-root',
         })])
     })
 

@@ -135,25 +135,23 @@ export function appKeyLine({ guard, cwd, model }, steps) {
     return guard.inside(appYaml) ? yamlKeyLine(appYaml, steps) : null
 }
 
-// The consequence a gate names for a source file by default.
-const BUILD_READS = ' and the build would read what the site does not hold'
-
 /**
  * The gate every file a run reads goes through: `gate(abs)` is true when the
  * file stays inside the root and may be opened. Otherwise it is false, and the
  * file is reported once, at itself with line null — it is a symbolic link, or
- * lies below one, that leads out.
+ * lies below one, that leads out. The finding says only that the link points
+ * outside: telling whether the build would read it (a page, or an image next
+ * to it) would mean probing the target.
  *
- * @param {object} options
- * @param {ReturnType<typeof createRootGuard>} options.guard
- * @param {string} options.cwd
- * @param {string} [options.consequence] what reading it would do, after "the
- *     validator does not read it" — validateOutput's built files are read by
- *     no build, so it passes `''`
+ * It is also the `onSkip` of `walkFiles({ within })`, which hands it each
+ * link out it skips (by its absolute path), so a walk reports what it leaves
+ * out without a second walk of its own.
+ *
+ * @param {{ guard: ReturnType<typeof createRootGuard>, cwd: string }} options
  * @param {Array<object>} findings
  * @returns {(abs: string) => boolean}
  */
-export function createFileGate({ guard, cwd, consequence = BUILD_READS }, findings) {
+export function createFileGate({ guard, cwd }, findings) {
     const reported = new Set()
     return (abs) => {
         if (guard.inside(abs)) return true
@@ -161,12 +159,28 @@ export function createFileGate({ guard, cwd, consequence = BUILD_READS }, findin
             reported.add(abs)
             const shown = rel(cwd, abs)
             findings.push(outsideRoot(shown, null,
-                `${shown} leads outside the site through a symbolic link — ` +
-                `the validator does not read it${consequence}; replace the ` +
-                'link with the file or folder itself'))
+                `${shown} points outside the site through a symbolic link — ` +
+                'the validator does not read it; replace the link with the ' +
+                'file or folder itself'))
         }
         return false
     }
+}
+
+/**
+ * Report the config files core reads itself that lead outside the site:
+ * `app.yaml` when core left it unread (`model.appConfigOutsideRoot`), and the
+ * site's `theme.yaml` when there is a theme to merge it into — core treats
+ * such a file as absent, without a word. Both go through `configGate`, so a
+ * config folder outside (already reported) adds nothing.
+ *
+ * @param {{ cwd: string, model: object }} options
+ * @param {(abs: string) => boolean} configGate
+ */
+export function gateCoreConfig({ cwd, model }, configGate) {
+    const config = path.resolve(cwd, model.folders.config)
+    if (model.appConfigOutsideRoot) configGate(path.join(config, 'app.yaml'))
+    if (model.theme) configGate(path.join(config, 'theme.yaml'))
 }
 
 /**
@@ -202,32 +216,4 @@ export function checkFolder({ guard, cwd, model, key, abs }, findings) {
         `skips the ${key} folder and the build would read files the site ` +
         'does not hold; point it at a folder inside the site'))
     return false
-}
-
-/**
- * Report every symbolic link below `folder` that leads out of the site, at
- * the link, through `gate`: `walkFiles({ within })` skips such a link
- * silently. Only the folder's own tree is listed: a link is never entered
- * (Node's recursive `readdirSync` would enter a linked folder), and the gate
- * decides by the link's real path, so nothing outside is listed or stat'ed.
- * A folder that does not exist (or is no folder) has no links.
- *
- * @param {string} folder absolute, checked to be inside the root
- * @param {(abs: string) => boolean} gate from `createFileGate`
- * @param {{ dotfiles?: boolean }} [options] `dotfiles: false` (the default)
- *     leaves dot files and dot folders out
- */
-export function collectLinkFindings(folder, gate, { dotfiles = false } = {}) {
-    let entries
-    try {
-        entries = fssync.readdirSync(folder, { withFileTypes: true })
-    } catch {
-        return
-    }
-    for (const entry of entries) {
-        if (!dotfiles && entry.name.startsWith('.')) continue
-        const abs = path.join(folder, entry.name)
-        if (entry.isSymbolicLink()) gate(abs)
-        else if (entry.isDirectory()) collectLinkFindings(abs, gate, { dotfiles })
-    }
 }
