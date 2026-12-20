@@ -258,6 +258,18 @@ export function validateSite({ cwd = process.cwd(), root = cwd } = {}) {
             (steps) => appKeyLine({ guard, cwd, model }, steps)))
     }
 
+    // A folders.<key> that is no string: core used the default folder and
+    // names the value; the build fails on it with the same message.
+    for (const { key, message } of model.folderErrors) {
+        findings.push({
+            file: appYaml,
+            line: appKeyLine({ guard, cwd, model }, ['folders', key]),
+            severity: 'error',
+            rule: 'folder-type',
+            message,
+        })
+    }
+
     // A configured folder, or a default one that is a link, may lead out of
     // the site: reported once, then skipped (the page loop leaves out layout
     // and include checks without the views folder). Core leaves a local theme

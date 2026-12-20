@@ -606,6 +606,51 @@ describe('validateSite', () => {
         })
     })
 
+    describe('folder-type', () => {
+        // A folders.<key> that is no string: core falls back to the default
+        // folder and lists it in folderErrors; the build fails on it.
+        const folderTypeFindings = (options) =>
+            validateSite(options).filter((r) => r.rule === 'folder-type')
+
+        it.each([
+            ['left empty', 'name: Test\nfolders:\n  views:\n'],
+            ['a number', 'name: Test\nfolders:\n  views: 3\n'],
+            ['a list', 'name: Test\nfolders:\n  views: [a]\n'],
+        ])('reports folders.views %s once, at its line, with and without root',
+            (_, appYaml) => {
+                writeValidSite()
+                writeFiles(cwd, { 'config/app.yaml': appYaml })
+                for (const options of [{ cwd }, { cwd, root: cwd }]) {
+                    const findings = folderTypeFindings(options)
+                    expect(findings).toHaveLength(1)
+                    expect(findings[0]).toMatchObject({
+                        file: 'config/app.yaml',
+                        line: 3,
+                        severity: 'error',
+                    })
+                    expect(findings[0].message).toContain('`folders.views`')
+                }
+            })
+
+        it('reports each invalid key at its own line', () => {
+            writeValidSite()
+            writeFiles(cwd, {
+                'config/app.yaml': 'name: Test\nfolders:\n  pages: 3\n  views: [a]\n',
+            })
+            const lines = Object.fromEntries(folderTypeFindings({ cwd })
+                .map((r) => [r.message.match(/`folders\.(\w+)`/)[1], r.line]))
+            expect(lines).toEqual({ pages: 3, views: 4 })
+        })
+
+        it('reports nothing for string folders', () => {
+            writeValidSite()
+            writeFiles(cwd, {
+                'config/app.yaml': 'name: Test\nfolders:\n  views: theme/views\n',
+            })
+            expect(folderTypeFindings({ cwd })).toEqual([])
+        })
+    })
+
     describe('messages', () => {
         // Every source-pass message says what to do: right after the ` — `
         // that ends the "what", or after a later `; `, an imperative from this
@@ -630,6 +675,8 @@ describe('validateSite', () => {
                 { 'pages/bad.md': '---\nlayout: pages/default.pug\ntitle: Note: read me\n---\n' }],
             ['yaml-parse in config/validate.yaml', 'yaml-parse', 'config/validate.yaml',
                 { 'config/validate.yaml': 'ignore: [unclosed\n' }],
+            ['folder-type', 'folder-type', 'config/app.yaml',
+                { 'config/app.yaml': 'name: Test\nfolders:\n  views: 3\n' }],
             ['theme-unresolved', 'theme-unresolved', 'config/app.yaml',
                 { 'config/app.yaml': 'name: Test\ntheme: ./missing-theme\n' }],
             ['layout-missing', 'layout-missing', 'pages/draft.md',
