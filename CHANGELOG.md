@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.14.0] - 2026-12-20
+
+### Added
+
+-   The rule `folder-type` (error): a `folders.<key>` in `config/app.yaml`
+    that is no string (`views:` left empty, `views: 3`, `views: [a]`) is
+    reported at its line with core's message, once per key. The build fails
+    on such a value with `ERR_NERA_FOLDER_INVALID`; `validateSite` used to
+    crash on it (core ≤ 4.22.0) or pass it silently (core 4.23.0).
+    `validateOutput` no longer throws on such a site and leaves the finding
+    to the source pass.
+
+### Changed
+
+-   Requires `@nera-static/core` `^4.23.0`, which falls back to the default
+    folder and lists the value in `folderErrors` instead of throwing.
+
 ## [1.13.0] - 2026-12-10
 
 ### Added

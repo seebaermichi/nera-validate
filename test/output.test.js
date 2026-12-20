@@ -87,6 +87,17 @@ describe('validateOutput', () => {
         expect(results[0].file).toBe('dist/index.html')
     })
 
+    // The source pass owns folder-type; the output pass only must not crash
+    // when core falls back to the default folder.
+    it('survives a folders.<key> that is no string, with and without root', () => {
+        writeBuiltSite()
+        writeFiles(cwd, {
+            'config/app.yaml': 'name: Test\nlang: en\nfolders:\n  views: 3\n',
+        })
+        expect(validateOutput({ cwd })).toEqual([])
+        expect(validateOutput({ cwd, root: cwd })).toEqual([])
+    })
+
     describe('a11y-html-lang', () => {
         it('warns on <html> without lang, at its line, mapped to the page', () => {
             writeBuiltSite()

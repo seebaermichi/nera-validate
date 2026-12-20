@@ -184,6 +184,8 @@ function collectDateFindings(meta, raw, file, findings) {
  * Checks:
  *   - config/app.yaml parses (yaml-parse)
  *   - the configured theme resolves (theme-unresolved)
+ *   - each `folders.<key>` in config/app.yaml is a string (folder-type, at
+ *     its line — the build fails with ERR_NERA_FOLDER_INVALID)
  *   - each page's frontmatter parses (yaml-parse)
  *   - a `createdAt` or published/updated date value reads as a date
  *     (date-invalid — a warning: the page would be ordered and printed by a

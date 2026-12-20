@@ -86,6 +86,7 @@ or a `; ` — what to do about it, so it is actionable without this README.
 |---|---|---|
 | `yaml-parse` | error | `config/app.yaml` or a page's frontmatter does not parse |
 | `theme-unresolved` | error | a configured `theme:` cannot be resolved |
+| `folder-type` | error | a `folders.<key>` in `config/app.yaml` is no string (empty, a number, a list) — the build would fail with `ERR_NERA_FOLDER_INVALID`; at the `folders.<key>` line, with core's message, once per key |
 | `layout-missing` | warning | a page has no `layout` — the build would skip it (not reported for `type: stack` pages or `add_to_page` sections); on line 1, the opening `---`, when the page has frontmatter |
 | `layout-unresolved` | error | the `layout` does not resolve in the view/theme chain |
 | `date-invalid` | warning | a page's `createdAt`, `date`, `datePublished`, `published`, `updated`, `updatedAt`, `lastmod` or `dateModified` does not read as a date (`25.10.2026`, `2026-13-45`, `2026-02-30`) — the build would order and print the page by a bogus date, and sitemap, feed and structured-data drop it; write `YYYY-MM-DD` |
