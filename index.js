@@ -9,10 +9,11 @@ import { walkFiles } from '@nera-static/plugin-utils/files'
 import {
     FRONTMATTER_START_LINE, PAGE_YAML_OPTIONS, frontmatterKeyLine,
 } from './src/frontmatter.js'
+import { CMS_FIELD_TYPES, CMS_FILE, readCmsDeclaration } from './src/cms.js'
 import { collectIncludeFindings } from './src/pug-refs.js'
 import {
     OUTSIDE_ROOT_RULE, appKeyLine, checkFolder, createFileGate, gateCoreConfig,
-    createRootGuard, outsideRoot,
+    createRootGuard, outsideRoot, yamlKeyLines,
 } from './src/root.js'
 import {
     createPageDataContext,
@@ -28,7 +29,10 @@ import {
     yamlParseMessage,
 } from './src/config.js'
 
-export { formatResults, formatOutputResults, OUTPUT_NOTE, validateOutput }
+export {
+    formatResults, formatOutputResults, OUTPUT_NOTE, validateOutput,
+    readCmsDeclaration, CMS_FIELD_TYPES,
+}
 
 const rel = (cwd, abs) => path.relative(cwd, abs).split(path.sep).join('/')
 
@@ -176,6 +180,68 @@ function collectDateFindings(meta, raw, file, findings) {
     }
 }
 
+// The page that documents config/cms.yaml, which the `cms-yaml-*` messages name.
+const CMS_DOCS = 'https://nera.js.org/docs/cms-yaml.html'
+
+// Prefix of a page type key that names a folder of pages without a `layout`.
+const CMS_FOLDER_KEY = 'folder:'
+
+// `cms-yaml-layout-missing`: a page type key is the `layout` of its pages, so
+// one that names no template file is a typo, which the reader cannot see. No
+// path outside the site or its theme is probed. An unresolved theme could hold
+// the template and has its own finding, so nothing is reported then.
+function collectCmsLayoutFindings(pageTypes, { cwd, model, guard }, findings) {
+    if (model.themeError) return
+    const { roots } = model
+    const isTemplate = (abs) => guard.exists(abs) && fssync.statSync(abs).isFile()
+    // Parsed at the first finding, then once for all of them.
+    let lineOf = null
+
+    for (const { page_type: key } of pageTypes) {
+        if (key.startsWith(CMS_FOLDER_KEY)) continue
+        if (roots.some((root) => isTemplate(path.join(root, key)))) continue
+        const withExtension = roots.some((root) => isTemplate(path.join(root, `${key}.pug`)))
+        const fix = withExtension
+            ? `add the extension, \`${key}.pug\`, as in the \`layout\` of its pages`
+            : 'write it exactly as the `layout` of its pages, or as ' +
+                `\`${CMS_FOLDER_KEY}pages/<folder>\` for pages without one`
+        lineOf ??= yamlKeyLines(path.resolve(cwd, CMS_FILE))
+        findings.push({
+            file: CMS_FILE,
+            line: lineOf(['page_types', key]),
+            severity: 'warning',
+            rule: 'cms-yaml-layout-missing',
+            message: `page type ${JSON.stringify(key)} names no template in ${viewsText(roots, cwd)} — ${fix}`,
+        })
+    }
+}
+
+// config/cms.yaml, the editing schema of Nera Pro. The build ignores the file,
+// so everything here is a warning: `cms-yaml-unreadable` when the file is
+// ignored whole, `cms-yaml-ignored` for each key or value in it that is, both
+// in the words of the reader Nera Pro uses. A config folder that leads outside
+// the site is not entered.
+function collectCmsFindings({ cwd, model, guard, viewsInside }, findings) {
+    if (!guard.inside(path.dirname(path.resolve(cwd, CMS_FILE)))) return
+    const declaration = readCmsDeclaration(cwd)
+    if (!declaration) return
+
+    const unreadable = declaration.page_types === null
+    const fix = unreadable
+        ? 'use a regular file with valid YAML and `page_types:` at the top level'
+        : 'fix or remove it'
+    for (const { line, message } of declaration.warnings) {
+        findings.push({
+            file: CMS_FILE,
+            line,
+            severity: 'warning',
+            rule: unreadable ? 'cms-yaml-unreadable' : 'cms-yaml-ignored',
+            message: `${message} — ${fix}, see ${CMS_DOCS}`,
+        })
+    }
+    if (viewsInside) collectCmsLayoutFindings(declaration.page_types ?? [], { cwd, model, guard }, findings)
+}
+
 /**
  * Validate a Nera site the way the build will see it. Pure and read-only — it
  * renders nothing and writes nothing. The Nera CLI (`nera validate`) and the
@@ -205,6 +271,11 @@ function collectDateFindings(meta, raw, file, findings) {
  *   - every include/extends in the reachable pug graph resolves (include-unresolved)
  *   - no `nera new` starter template hides a theme file of the same name
  *     (theme-shadowed — a warning: the build uses the starter, not the theme)
+ *   - config/cms.yaml, the editing schema only Nera Pro reads, is a readable
+ *     YAML mapping (cms-yaml-unreadable), holds no key or value Nera Pro
+ *     ignores (cms-yaml-ignored), and each page type key names a template or
+ *     a `folder:` (cms-yaml-layout-missing) — all warnings: the build does not
+ *     read the file. Its place is fixed, whatever `folders.config` says.
  *   - nothing leads outside `root` (path-outside-root): a `layout`, an
  *     include/extends target, a local theme (`theme:` or NERA_THEME), the
  *     config, views, pages or data folder, and — through a symbolic link — a
@@ -282,6 +353,7 @@ export function validateSite({ cwd = process.cwd(), root = cwd } = {}) {
     )
     const roots = model.roots
     if (viewsInside) collectShadowFindings(model, cwd, guard, findings)
+    collectCmsFindings({ cwd, model, guard, viewsInside }, findings)
 
     const configFindings = []
     const { config, file } = readValidateYaml(

@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.15.0] - 2026-12-24
+
+### Added
+
+-   Three rules for `config/cms.yaml`, the optional editing schema for Nera Pro
+    (https://nera.js.org/docs/cms-yaml.html), all warnings, since the build
+    ignores the file:
+    `cms-yaml-unreadable` when Nera Pro ignores the file whole (no valid YAML,
+    no mapping at the top level, a symbolic link, no file),
+    `cms-yaml-ignored` for each key or value Nera Pro ignores, at its line, and
+    `cms-yaml-layout-missing` for a page type key that names no template in the
+    site's or the theme's views and is no `folder:` key. `ignore:` in
+    `config/validate.yaml` silences them like any other rule. A site without
+    the file gets no finding.
+-   `readCmsDeclaration(siteDir)`, the reader behind these rules, and
+    `CMS_FIELD_TYPES`, the types a field can declare, for tools that work with
+    the declaration itself.
+
 ## [1.14.0] - 2026-12-20
 
 ### Added

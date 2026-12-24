@@ -1,6 +1,6 @@
 import fssync from 'node:fs'
 import path from 'node:path'
-import YAML, { LineCounter, isMap, isScalar } from 'yaml'
+import YAML, { LineCounter, isAlias, isMap, isScalar } from 'yaml'
 import { isInsideReal } from '@nera-static/plugin-utils/files'
 
 // The root guard of one `validateSite` run: the validator opens and probes no
@@ -94,26 +94,35 @@ export const outsideRoot = (file, line, message) => ({
     message,
 })
 
-// The 1-based line of the key at `steps` (map keys) in a YAML file, or null
-// when the file cannot be read or the key is not there.
-function yamlKeyLine(abs, steps) {
+/**
+ * Parse a YAML file once and look up the lines of its keys. The returned
+ * function gives the 1-based line of the key at `steps` (map keys, outermost
+ * first, aliases followed), or null when the file cannot be read or the key is
+ * not there. The caller has checked `abs` against the root guard.
+ *
+ * @param {string} abs
+ * @returns {(steps: string[]) => number|null}
+ */
+export function yamlKeyLines(abs) {
     let doc
     const lineCounter = new LineCounter()
     try {
         doc = YAML.parseDocument(fssync.readFileSync(abs, 'utf-8'), { lineCounter })
     } catch {
-        return null
+        return () => null
     }
-    let node = doc.contents
-    let line = null
-    for (const step of steps) {
-        if (!isMap(node)) return null
-        const pair = node.items.find((p) => isScalar(p.key) && String(p.key.value) === step)
-        if (!pair?.key?.range) return null
-        line = lineCounter.linePos(pair.key.range[0]).line
-        node = pair.value
+    return (steps) => {
+        let node = doc.contents
+        let line = null
+        for (const step of steps) {
+            if (!isMap(node)) return null
+            const pair = node.items.find((p) => isScalar(p.key) && String(p.key.value) === step)
+            if (!pair?.key?.range) return null
+            line = lineCounter.linePos(pair.key.range[0]).line
+            node = isAlias(pair.value) ? pair.value.resolve(doc) : pair.value
+        }
+        return line
     }
-    return line
 }
 
 // The site's config/app.yaml, absolute.
@@ -132,7 +141,7 @@ const appYamlPath = (cwd, model) =>
  */
 export function appKeyLine({ guard, cwd, model }, steps) {
     const appYaml = appYamlPath(cwd, model)
-    return guard.inside(appYaml) ? yamlKeyLine(appYaml, steps) : null
+    return guard.inside(appYaml) ? yamlKeyLines(appYaml)(steps) : null
 }
 
 /**
