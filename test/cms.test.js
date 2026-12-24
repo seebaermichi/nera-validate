@@ -50,6 +50,10 @@ page_types:
 `
 
 const withCms = (cms, files = {}) => writeFiles(cwd, { 'config/cms.yaml': cms, ...files })
+const read = (cms) => {
+    withCms(cms)
+    return readCmsDeclaration(cwd)
+}
 const cmsFindings = (options = { cwd }) =>
     validateSite(options).filter((r) => r.rule.startsWith('cms-yaml-'))
 
@@ -131,6 +135,295 @@ describe('readCmsDeclaration', () => {
             warnings: [{ line: 1, message: 'the file lies outside the site and is not read' }],
         })
         expect(linkedTo({ 'other.yaml': '' })).toEqual(present)
+    })
+
+    it('reads a field with no attributes as declared, every attribute null', () => {
+        const result = read('page_types:\n    pages/post.pug:\n        fields:\n            draft:\n')
+
+        expect(result.page_types[0].fields).toEqual([{ name: 'draft', label: null, help: null, type: null, entries: null }])
+        expect(result.warnings).toEqual([])
+    })
+
+    // Without a declared type the field may still be inferred as a list of
+    // objects.
+    it('keeps the entries of a field without a declared type', () => {
+        const result = read([
+            'page_types:',
+            '    pages/home.pug:',
+            '        fields:',
+            '            gallery:',
+            '                entries:',
+            '                    src: { label: Picture }',
+        ].join('\n'))
+
+        expect(result.page_types[0].fields[0]).toMatchObject({ type: null, entries: [{ name: 'src', label: 'Picture', help: null }] })
+        expect(result.warnings).toEqual([])
+    })
+
+    it('is an empty declaration for a file with nothing but comments', () => {
+        expect(read('# Nothing declared yet\n')).toEqual({ version: 1, page_types: [], warnings: [] })
+        expect(read('page_types:\n')).toEqual({ version: 1, page_types: [], warnings: [] })
+    })
+
+    it('keeps a nested folder', () => {
+        expect(read('page_types:\n    pages/post.pug:\n        folder: blog/2026\n').page_types[0].folder).toBe('blog/2026')
+    })
+
+    it.each(['posts.d', 'docs/v1.2'])('keeps a folder with a dot inside a segment: %s', (folder) => {
+        const result = read(`page_types:\n    pages/post.pug:\n        folder: ${folder}\n`)
+
+        expect(result.page_types[0].folder).toBe(folder)
+        expect(result.warnings).toEqual([])
+    })
+
+    it('follows an alias to the mapping it names', () => {
+        const result = read([
+            'shared: &title { label: Title }',
+            'page_types:',
+            '    pages/post.pug:',
+            '        fields:',
+            '            title: *title',
+        ].join('\n'))
+
+        expect(result.page_types[0].fields).toEqual([{ name: 'title', label: 'Title', help: null, type: null, entries: null }])
+        expect(result.warnings).toEqual([{ line: 1, message: 'unknown key "shared", ignored' }])
+    })
+
+    describe('the format version', () => {
+        it('reads a declaration with version: 1 exactly as without, both as version 1', () => {
+            const unversioned = STARTER_CMS.replace('version: 1\n', '')
+            const without = read(unversioned)
+            const withVersion = read(`version: 1\n${unversioned}`)
+
+            expect(withVersion.version).toBe(1)
+            expect(withVersion.warnings).toEqual([])
+            expect(withVersion.page_types.map((entry) => entry.page_type)).toEqual(['pages/post.pug', 'pages/default.pug'])
+            expect(without).toEqual(withVersion)
+        })
+
+        it.each([
+            ['empty', 'version:\n'],
+            ['null', 'version: ~\n'],
+            ['an alias of 1, the anchor\'s own key named', 'one: &one 1\nversion: *one\n'],
+        ])('passes a version that is %s silently', (_, head) => {
+            const result = read(`${head}page_types:\n    pages/post.pug:\n`)
+
+            expect(result.version).toBe(1)
+            expect(result.page_types).toEqual([{ page_type: 'pages/post.pug', label: null, folder: null, fields: [] }])
+            expect(result.warnings.filter(({ message }) => message.startsWith('version'))).toEqual([])
+        })
+
+        it.each([
+            ['"1"', '"1"'],
+            ['1.0', '1.0'],
+            ['+1', '+1'],
+            ['01', '01'],
+            ['0x1', '0x1'],
+            ['!!str 1', '"1"'],
+            ['[1]', 'a list'],
+            ['{ v: 1 }', 'a mapping'],
+        ])('names version: %s on its line and reads the rest as version 1', (value, shown) => {
+            const result = read(`# a comment\nversion: ${value}\npage_types:\n    pages/post.pug:\n        label: Post`)
+
+            expect(result).toEqual({
+                version: 1,
+                page_types: [{ page_type: 'pages/post.pug', label: 'Post', folder: null, fields: [] }],
+                warnings: [{ line: 2, message: `version: expected 1, got ${shown}, the file is read as version 1` }],
+            })
+        })
+    })
+
+    describe('a broken file', () => {
+        it('names a second document plainly', () => {
+            expect(read('page_types:\n    pages/post.pug:\n---\nother: 1\n')).toEqual({
+                version: 1,
+                page_types: null,
+                warnings: [{ line: 3, message: 'the file does not parse as YAML and is ignored: it holds more than one document (a second ---)' }],
+            })
+        })
+
+        it('is page_types null when the top level is a plain text', () => {
+            expect(read('just text\n')).toEqual({
+                version: 1,
+                page_types: null,
+                warnings: [{ line: 1, message: 'expected a mapping with page_types at the top level, the file is ignored' }],
+            })
+        })
+    })
+
+    // Every line below is the 1-based line of the offending key.
+    describe('what it cannot use is dropped with a warning naming its line', () => {
+        it('unknown keys at every level', () => {
+            const result = read([
+                'schema: 1',
+                'page_types:',
+                '    pages/post.pug:',
+                '        label: Blog post',
+                '        icon: pen',
+                '        fields:',
+                '            title: { label: Title, placeholder: My post }',
+                '            facts:',
+                '                type: list_of_objects',
+                '                entries:',
+                '                    value: { label: Value, type: number }',
+            ].join('\n'))
+
+            expect(result.warnings).toEqual([
+                { line: 1, message: 'unknown key "schema", ignored' },
+                { line: 5, message: 'page type "pages/post.pug": unknown key "icon", ignored' },
+                { line: 7, message: 'page type "pages/post.pug", field "title": unknown key "placeholder", ignored' },
+                { line: 11, message: 'page type "pages/post.pug", field "facts", entry "value": unknown key "type", ignored' },
+            ])
+            expect(result.page_types[0]).toMatchObject({ label: 'Blog post', folder: null })
+            expect(result.page_types[0].fields[0]).toEqual({ name: 'title', label: 'Title', help: null, type: null, entries: null })
+            expect(result.page_types[0].fields[1].entries).toEqual([{ name: 'value', label: 'Value', help: null }])
+        })
+
+        it('an unknown type, keeping the rest of the field', () => {
+            const result = read('page_types:\n    pages/post.pug:\n        fields:\n            image: { label: Cover, type: image }\n')
+
+            expect(result.page_types[0].fields).toEqual([{ name: 'image', label: 'Cover', help: null, type: null, entries: null }])
+            expect(result.warnings).toEqual([{
+                line: 4,
+                message: 'page type "pages/post.pug", field "image": unknown type "image", ignored (known: string, boolean, date, number, list, list_of_objects)',
+            }])
+        })
+
+        it('a field that is a string, a list or a number', () => {
+            const result = read([
+                'page_types:',
+                '    pages/post.pug:',
+                '        fields:',
+                '            title: Title',
+                '            tags: [a, b]',
+                '            order: 3',
+                '            date: { type: date }',
+            ].join('\n'))
+
+            expect(result.page_types[0].fields.map((field) => field.name)).toEqual(['date'])
+            expect(result.warnings.map(({ line }) => line)).toEqual([4, 5, 6])
+            expect(result.warnings[0].message).toBe('page type "pages/post.pug", field "title": expected a mapping such as { label: Title }, ignored')
+        })
+
+        it('entries on a field of another declared type', () => {
+            const result = read([
+                'page_types:',
+                '    pages/post.pug:',
+                '        fields:',
+                '            tags:',
+                '                type: list',
+                '                entries:',
+                '                    name: { label: Name }',
+            ].join('\n'))
+
+            expect(result.page_types[0].fields[0]).toMatchObject({ type: 'list', entries: null })
+            expect(result.warnings).toEqual([{
+                line: 6,
+                message: 'page type "pages/post.pug", field "tags": entries only apply to type list_of_objects, not list, ignored',
+            }])
+        })
+
+        it('a field named after one of Nera\'s own keys, layout or lang', () => {
+            const result = read([
+                'page_types:',
+                '    pages/post.pug:',
+                '        fields:',
+                '            layout: { label: Template }',
+                '            title: { label: Title }',
+                '            lang: { label: Language, type: string }',
+            ].join('\n'))
+
+            expect(result.page_types[0].fields.map((field) => field.name)).toEqual(['title'])
+            expect(result.warnings).toEqual([
+                { line: 4, message: 'page type "pages/post.pug": field "layout" is set by Nera, not edited as a field, ignored' },
+                { line: 6, message: 'page type "pages/post.pug": field "lang" is set by Nera, not edited as a field, ignored' },
+            ])
+        })
+
+        it('a label or help that is no text', () => {
+            const result = read([
+                'page_types:',
+                '    pages/post.pug:',
+                '        label: [Blog, post]',
+                '        fields:',
+                '            year: { label: 2024, help: true }',
+                '            title: { label: "   " }',
+            ].join('\n'))
+
+            expect(result.page_types[0].label).toBeNull()
+            expect(result.page_types[0].fields).toEqual([
+                { name: 'year', label: null, help: null, type: null, entries: null },
+                { name: 'title', label: null, help: null, type: null, entries: null },
+            ])
+            expect(result.warnings).toEqual([
+                { line: 3, message: 'page type "pages/post.pug": label: expected text, ignored' },
+                { line: 5, message: 'page type "pages/post.pug", field "year": label: expected text, ignored' },
+                { line: 5, message: 'page type "pages/post.pug", field "year": help: expected text, ignored' },
+                { line: 6, message: 'page type "pages/post.pug", field "title": label: expected text, ignored' },
+            ])
+        })
+
+        it.each([
+            ['/posts', ', got "/posts"'],
+            ['posts/../../x', ', got "posts/../../x"'],
+            ['./posts', ', got "./posts"'],
+            ['.drafts', ', got ".drafts"'],
+            ['blog/.wip', ', got "blog/.wip"'],
+            ['posts//2026', ', got "posts//2026"'],
+            ['"posts\\\\2026"', ', got "posts\\\\2026"'],
+            ['"/"', ', got "/"'],
+            ['[posts]', ''],
+        ])('a folder %s', (folder, got) => {
+            const result = read(`page_types:\n    pages/post.pug:\n        label: Post\n        folder: ${folder}\n`)
+
+            expect(result.page_types[0]).toMatchObject({ label: 'Post', folder: null })
+            expect(result.warnings).toEqual([{
+                line: 4,
+                message: 'page type "pages/post.pug": folder: expected a folder under pages/ ' +
+                    `such as posts${got}, ignored`,
+            }])
+        })
+
+        it('page types, fields or entries that are no mapping, and keys that are no name', () => {
+            const result = read([
+                'page_types:',
+                '    pages/post.pug: Blog post',
+                '    pages/home.pug:',
+                '        fields: [title, lead]',
+                '    pages/list.pug:',
+                '        fields:',
+                '            items: { type: list_of_objects, entries: [title] }',
+                '            3: { label: Three }',
+                '    42: { label: Answer }',
+                '    : { label: Nothing }',
+            ].join('\n'))
+
+            expect(result.page_types).toEqual([
+                { page_type: 'pages/home.pug', label: null, folder: null, fields: [] },
+                {
+                    page_type: 'pages/list.pug',
+                    label: null,
+                    folder: null,
+                    fields: [{ name: 'items', label: null, help: null, type: 'list_of_objects', entries: null }],
+                },
+            ])
+            expect(result.warnings.map(({ line, message }) => [line, message])).toEqual([
+                [2, 'page type "pages/post.pug": expected a mapping with label, folder and fields, ignored'],
+                [4, 'page type "pages/home.pug": fields: expected a mapping of field names, ignored'],
+                [7, 'page type "pages/list.pug", field "items": entries: expected a mapping of entry keys, ignored'],
+                [8, 'page type "pages/list.pug": field "3": expected a field name, ignored'],
+                [9, 'page type "42": expected a name such as pages/post.pug, ignored'],
+                [10, 'page type (not a plain name): expected a name such as pages/post.pug, ignored'],
+            ])
+        })
+
+        it('page_types that is no mapping', () => {
+            expect(read('page_types:\n    - pages/post.pug\n')).toEqual({
+                version: 1,
+                page_types: [],
+                warnings: [{ line: 1, message: 'page_types: expected a mapping of page types, ignored' }],
+            })
+        })
     })
 })
 
