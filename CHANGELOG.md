@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `node_modules` above the checkout is not the site's. Without the option
     nothing changes, so `npm link`ed and hoisted themes keep working.
 
+### Changed
+
+-   Requires `@nera-static/core` `^4.24.0`, the first version that knows
+    `trustPackageTheme`; an older one would ignore it.
+
 ## [1.15.0] - 2026-12-24
 
 ### Added
