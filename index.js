@@ -123,12 +123,13 @@ const layoutOutsideMessage = (layout, roots, cwd) =>
     'open it and the build would read a file the site does not hold; name a ' +
     `template inside ${viewsText(roots, cwd)}`
 
-// Core's code for a local theme outside the `root` option (core 4.22.0).
+// Core's code for a theme outside the `root` option: a local one (core 4.22.0)
+// or, with `trustPackageTheme: false`, a package (core 4.24.0).
 const ERR_OUTSIDE_ROOT = 'ERR_NERA_OUTSIDE_ROOT'
 
-// The theme error: `theme-unresolved`, or `path-outside-root` for a local
-// theme outside the root, at the `theme:` line of config/app.yaml — null when
-// the theme comes from NERA_THEME. Core's text already reads `<what> — <what
+// The theme error: `theme-unresolved`, or `path-outside-root` for a theme
+// outside the root, at the `theme:` line of config/app.yaml — null when the
+// theme comes from NERA_THEME. Core's text already reads `<what> — <what
 // to do>` (core 4.18.1) and quotes the spec as written (core 4.22.0).
 function themeFinding(model, appYaml, lineOf) {
     const outside = model.themeErrorCode === ERR_OUTSIDE_ROOT
@@ -282,7 +283,9 @@ function collectCmsFindings({ cwd, model, guard, viewsInside }, findings) {
  *     page, a data file or a config file (app.yaml, validate.yaml,
  *     one-page.yaml, page-data.yaml), links followed. Such a path is
  *     reported, never probed or read, and an outside folder is skipped. A
- *     theme package is trusted as a second root.
+ *     theme package is trusted as a second root, unless `trustPackageTheme` is
+ *     false: then a package theme that is not found inside `root` is reported
+ *     too, without a lookup outside.
  *
  * `ignore: { <rule-id>: [path, …] }` in config/validate.yaml silences a rule
  * on the listed files and folders — e.g. `layout-missing` on content fragments
@@ -292,14 +295,19 @@ function collectCmsFindings({ cwd, model, guard, viewsInside }, findings) {
  * @param {string} [options.cwd=process.cwd()] the site
  * @param {string} [options.root=cwd] the folder nothing may be read outside
  *     of — a hosted run passes its checkout
+ * @param {boolean} [options.trustPackageTheme=true] whether a theme installed
+ *     as a package may live outside `root` (`npm link`, a hoisted theme); a
+ *     hosted run passes false
  * @returns {Array<{file:string, line:number|null, severity:'error'|'warning',
  *                  rule:string, message:string}>}
  */
-export function validateSite({ cwd = process.cwd(), root = cwd } = {}) {
+export function validateSite({
+    cwd = process.cwd(), root = cwd, trustPackageTheme = true,
+} = {}) {
     const findings = []
     const siteRoot = path.resolve(cwd, root)
-    const model = resolveSiteModel({ cwd, root: siteRoot })
-    const guard = createRootGuard({ cwd, root: siteRoot, model })
+    const model = resolveSiteModel({ cwd, root: siteRoot, trustPackageTheme })
+    const guard = createRootGuard({ cwd, root: siteRoot, model, trustPackageTheme })
     const gate = createFileGate({ guard, cwd }, findings)
 
     // app.yaml lives under the config folder (which only comes from settings).
@@ -346,8 +354,9 @@ export function validateSite({ cwd = process.cwd(), root = cwd } = {}) {
     // A configured folder, or a default one that is a link, may lead out of
     // the site: reported once, then skipped (the page loop leaves out layout
     // and include checks without the views folder). Core leaves a local theme
-    // outside the site out of the chain (reported above), and a package
-    // theme is the guard's second root, so every root in it is inside.
+    // outside the site out of the chain (reported above), and so it does an
+    // untrusted package theme; a trusted one is the guard's second root. So
+    // every root in the chain is inside.
     const viewsInside = checkFolder(
         { guard, cwd, model, key: 'views', abs: model.roots[0] }, findings,
     )

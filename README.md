@@ -66,6 +66,25 @@ file of the server exists. A theme installed as a package is trusted as a
 second root, so an `npm link`ed or hoisted theme keeps working. `ignore:` in
 `config/validate.yaml` cannot silence the rule.
 
+On a server that trust is wrong: Node looks for a package in every
+`node_modules` above the checkout and in its global folders, which are the
+server's, not the site's. Turn it off there:
+
+```js
+validateSite({ cwd: checkout, root: checkout, trustPackageTheme: false })
+```
+
+With `trustPackageTheme: false` (default `true`; `validateOutput` takes it too)
+a theme package must lie inside `root` as well, its `views/` included. It is
+looked up only in the `node_modules` folders inside `root`. One that is not
+found there is one `path-outside-root` error at the `theme:` line (without a
+line when `NERA_THEME` names it): installed above `root`, linked out of it, no
+package name (`@acme/../../../outside`, an absolute path) — or not installed at
+all, which is `theme-unresolved` without the option. The validator does not
+tell these apart, since that would take the lookup outside. `validateOutput`
+leaves the finding to `validateSite` and reads nothing of such a theme. A local
+theme (`./my-theme`) is checked the same with or without the option.
+
 ### Result shape
 
 ```js
@@ -99,7 +118,7 @@ or a `; ` — what to do about it, so it is actionable without this README.
 | `cms-yaml-layout-missing` | warning | a page type key in `config/cms.yaml` names no template in the site's or the theme's views, and is no `folder:` key |
 | `include-unresolved` | error | an `include`/`extends` in the pug graph does not resolve |
 | `theme-shadowed` | warning | a `nera new` starter template hides the configured theme's file of the same name |
-| `path-outside-root` | error | a `layout`, an `include`/`extends`, a local theme, a configured folder or a symbolic link leads outside `root` (default: the site folder) — it is not read; see [`root`](#never-reading-outside-the-site-root). `ignore:` cannot silence it |
+| `path-outside-root` | error | a `layout`, an `include`/`extends`, a local theme, a configured folder or a symbolic link leads outside `root` (default: the site folder) — it is not read; with `trustPackageTheme: false` also a theme package that is not found inside `root`; see [`root`](#never-reading-outside-the-site-root). `ignore:` cannot silence it |
 
 **Pages are read as the build reads them.** The pages folder is walked and
 each page's frontmatter split and parsed with the same rules as
@@ -195,7 +214,8 @@ const results = validateOutput({ cwd: process.cwd() })   // reads public/
 console.log(formatOutputResults(results))
 ```
 
-`validateSite` reads the sources; `validateOutput({ cwd, dir = 'public', root = cwd })`
+`validateSite` reads the sources;
+`validateOutput({ cwd, dir = 'public', root = cwd, trustPackageTheme = true })`
 reads what the build produced — the HTML, CSS and JavaScript in `public/` — and
 looks for accessibility, privacy, legal-notice and structured-data problems a
 parser can decide.

@@ -1,8 +1,11 @@
 import fs from 'node:fs'
+import Module from 'node:module'
 import path from 'node:path'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { isInsideReal } from '@nera-static/plugin-utils/files'
 import { tempDir, writeFiles } from '@nera-static/test-utils'
 import { validateOutput, validateSite } from '../index.js'
+import { createRootGuard } from '../src/root.js'
 
 // A site in `<base>/site` and, next to it, `<base>/outside`: files the
 // validator must never open, whose text must appear in no message.
@@ -579,5 +582,157 @@ describe('validateOutput — root', () => {
         writeFiles(outside, { 'public/index.html': BUILT_PAGE })
         const results = validateOutput({ cwd, dir: '../outside/public', root: base })
         expect(outsideFindings(results)).toEqual([])
+    })
+})
+
+describe('trustPackageTheme', () => {
+    const THEME = {
+        'package.json': '{ "name": "@nera-static/theme-docs", "version": "1.0.0" }\n',
+        'views/pages/themed.pug': 'html\n  body\n    include ../partials/x\n',
+        'views/partials/x.pug': 'p x\n',
+    }
+    const themeIn = (dir) => path.join(dir, 'node_modules/@nera-static/theme-docs')
+    const link = (target, from) => {
+        fs.mkdirSync(path.dirname(from), { recursive: true })
+        fs.symlinkSync(target, from)
+    }
+    const useTheme = (spec) => writeFiles(cwd, {
+        'config/app.yaml': `name: Test\nlang: en\ntheme: "${spec}"\n`,
+    })
+    const useThemedPage = () => writeFiles(cwd, {
+        'pages/index.md': '---\nlayout: pages/themed.pug\n---\n',
+    })
+
+    // A run with the option off. It fails when the run opened or probed a path
+    // whose real place is in `base` but not in the site, or let Node look up a
+    // theme package, which searches every folder above the site.
+    const validateUntrusted = (validate = validateSite) => {
+        const spies = PROBES.map((name) => vi.spyOn(fs, name))
+        const lookup = vi.spyOn(Module, '_resolveFilename')
+        try {
+            return validate({ cwd, root: cwd, trustPackageTheme: false })
+        } finally {
+            const paths = spies.flatMap((spy) => spy.mock.calls.map(([p]) => path.resolve(cwd, String(p))))
+            const requests = lookup.mock.calls.map(([request]) => request)
+            for (const spy of [...spies, lookup]) spy.mockRestore()
+            expect(paths.filter((p) => isInsideReal(base, p) && !isInsideReal(cwd, p))).toEqual([])
+            expect(requests.filter((request) => request.endsWith('/package.json'))).toEqual([])
+        }
+    }
+
+    // The one finding for a theme package that is not found inside the site.
+    const refused = (spec, line = 3) => [{
+        file: 'config/app.yaml',
+        line,
+        severity: 'error',
+        rule: 'path-outside-root',
+        message: `theme: "${spec}" names no theme package that lies inside ` +
+            'the site folder, its views/ included — install the theme in the ' +
+            'site\'s own node_modules, or set `theme:` in config/app.yaml (or ' +
+            'NERA_THEME) to a theme folder inside the site',
+    }]
+
+    it('reports a theme installed above the site once, at the theme line', () => {
+        writeFiles(themeIn(base), THEME)
+        useTheme('docs')
+        expect(validateUntrusted()).toEqual(refused('docs'))
+    })
+
+    it('reports a linked theme once, at the theme line', () => {
+        const linked = path.join(base, 'linked-theme')
+        writeFiles(linked, THEME)
+        link(linked, themeIn(cwd))
+        useTheme('docs')
+        expect(validateUntrusted()).toEqual(refused('docs'))
+    })
+
+    it('reports a theme that is not installed like one above the site', () => {
+        useTheme('docs')
+        expect(validateUntrusted()).toEqual(refused('docs'))
+    })
+
+    it('reports a spec that is no package name without looking it up', () => {
+        writeFiles(outside, THEME)
+        for (const spec of ['@acme/../../../outside', outside]) {
+            useTheme(spec)
+            expect(validateUntrusted()).toEqual(refused(spec))
+        }
+    })
+
+    it('reports a theme above the site from NERA_THEME without a line', () => {
+        writeFiles(themeIn(base), THEME)
+        vi.stubEnv('NERA_THEME', 'docs')
+        try {
+            expect(validateUntrusted()).toEqual(refused('docs', null))
+        } finally {
+            vi.unstubAllEnvs()
+        }
+    })
+
+    it('uses a theme installed inside the site', () => {
+        writeFiles(themeIn(cwd), THEME)
+        useTheme('docs')
+        useThemedPage()
+        expect(validateUntrusted()).toEqual([])
+    })
+
+    it('uses a theme hoisted above the site but inside the root', () => {
+        writeFiles(themeIn(base), THEME)
+        useTheme('docs')
+        useThemedPage()
+        expect(validateSite({ cwd, root: base, trustPackageTheme: false })).toEqual([])
+    })
+
+    it('reports a link out of the theme\'s views at the include, unread', () => {
+        writeFiles(themeIn(cwd), THEME)
+        const partial = path.join(themeIn(cwd), 'views/partials/x.pug')
+        fs.rmSync(partial)
+        link(path.join(outside, 'secret.pug'), partial)
+        useTheme('docs')
+        useThemedPage()
+        const results = validateUntrusted()
+        expect(results).toEqual([expect.objectContaining({
+            file: 'node_modules/@nera-static/theme-docs/views/pages/themed.pug',
+            line: 3,
+            severity: 'error',
+            rule: 'path-outside-root',
+        })])
+        expectNoLeak(results)
+    })
+
+    it('cannot be silenced with ignore:', () => {
+        useTheme('docs')
+        writeFiles(cwd, { 'config/validate.yaml': 'ignore:\n  path-outside-root: [config/]\n' })
+        expect(outsideFindings(validateUntrusted())).toEqual(refused('docs'))
+    })
+
+    it('lets validateOutput read nothing of a theme above the site or linked out', () => {
+        writeFiles(cwd, { 'public/index.html': BUILT_PAGE })
+        useTheme('docs')
+        writeFiles(themeIn(base), THEME)
+        expect(validateUntrusted(validateOutput)).toEqual([])
+        link(themeIn(base), themeIn(cwd))
+        expect(validateUntrusted(validateOutput)).toEqual([])
+    })
+
+    it('is on by default: a theme installed above the site is used', () => {
+        writeFiles(themeIn(base), THEME)
+        useTheme('docs')
+        useThemedPage()
+        expect(validateSite({ cwd })).toEqual([])
+        expect(validateSite({ cwd, trustPackageTheme: true })).toEqual([])
+    })
+
+    it('keeps the guard closed when core returns a theme outside all the same', () => {
+        // What a core older than 4.24.0, which ignores the option, resolves.
+        const root = themeIn(base)
+        writeFiles(root, THEME)
+        const view = path.join(root, 'views/pages/themed.pug')
+        const guard = (options) => createRootGuard({
+            cwd, root: cwd, model: { theme: { package: '@nera-static/theme-docs', root } }, ...options,
+        })
+        expect(guard().inside(view)).toBe(true)
+        expect(guard({ trustPackageTheme: false }).inside(view)).toBe(false)
+        expect(guard({ trustPackageTheme: false }).exists(view)).toBe(false)
     })
 })

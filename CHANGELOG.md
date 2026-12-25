@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.16.0] - 2026-12-25
+
+### Added
+
+-   `validateSite` and `validateOutput` take `trustPackageTheme` (default
+    `true`). With `false`, a theme installed as a package must lie inside
+    `root` too: it is looked up only in the `node_modules` folders inside
+    `root`, and a theme that is not found there (installed above `root`,
+    linked out of it, not installed, or a spec such as
+    `@acme/../../../outside` or an absolute path) is one `path-outside-root`
+    error at the `theme:` line. For a validator on a server, where a
+    `node_modules` above the checkout is not the site's. Without the option
+    nothing changes, so `npm link`ed and hoisted themes keep working.
+
 ## [1.15.0] - 2026-12-24
 
 ### Added

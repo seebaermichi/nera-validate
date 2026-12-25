@@ -221,21 +221,27 @@ function collapse(findings) {
  * cannot silence): an output `dir` outside it is the only finding, and a
  * built file, a source page or a config file (validate.yaml,
  * canonical-links.yaml) that leads out through a symbolic link is reported at
- * the link and left unread — as is a config or pages folder outside it.
+ * the link and left unread — as is a config or pages folder outside it. A
+ * theme outside it is validateSite's to report; here it is only left unread.
  *
  * @param {object} [options]
  * @param {string} [options.cwd=process.cwd()] the site
  * @param {string} [options.dir='public'] the built output, relative to `cwd`
  * @param {string} [options.root=cwd] the folder nothing may be read outside
  *     of — a hosted run passes its checkout
+ * @param {boolean} [options.trustPackageTheme=true] whether a theme installed
+ *     as a package may live outside `root` (`npm link`, a hoisted theme); a
+ *     hosted run passes false
  * @returns {Array<{file:string, line:number|null, severity:'error'|'warning',
  *                  rule:string, message:string, source?:string,
  *                  files?:Array<{file:string, line:number|null, source?:string}>}>}
  */
-export function validateOutput({ cwd = process.cwd(), dir = 'public', root = cwd } = {}) {
+export function validateOutput({
+    cwd = process.cwd(), dir = 'public', root = cwd, trustPackageTheme = true,
+} = {}) {
     const siteRoot = path.resolve(cwd, root)
-    const model = resolveSiteModel({ cwd, root: siteRoot })
-    const guard = createRootGuard({ cwd, root: siteRoot, model })
+    const model = resolveSiteModel({ cwd, root: siteRoot, trustPackageTheme })
+    const guard = createRootGuard({ cwd, root: siteRoot, model, trustPackageTheme })
     const outDir = path.resolve(cwd, dir)
 
     // An output folder outside the root is the whole report: nothing in it is

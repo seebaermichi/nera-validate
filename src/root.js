@@ -46,6 +46,8 @@ function isLink(abs) {
  * The guard for a site at `cwd` that must not leave `root`. A theme resolved
  * from a package (`model.theme.package`) is trusted as a second root, so an
  * `npm link`ed or hoisted theme package keeps working; a local theme is not.
+ * With `trustPackageTheme: false` no theme is: also when `model` holds one
+ * outside, as a core older than 4.24.0, which ignores the option, returns it.
  *
  * `inside(abs)` is false only for a path that leads outside every allowed
  * root, links followed. A path that cannot be resolved (`EACCES`, `ENOTDIR`)
@@ -53,11 +55,12 @@ function isLink(abs) {
  * component below that is no link: it cannot be read either, so the checks
  * report it as missing, never as outside the site.
  *
- * @param {{ cwd: string, root: string, model: { theme?: object|null } }} options
+ * @param {{ cwd: string, root: string, model: { theme?: object|null },
+ *     trustPackageTheme?: boolean }} options
  */
-export function createRootGuard({ cwd, root, model }) {
+export function createRootGuard({ cwd, root, model, trustPackageTheme = true }) {
     const allowed = [path.resolve(cwd, root)]
-    if (model.theme?.package) allowed.push(model.theme.root)
+    if (trustPackageTheme && model.theme?.package) allowed.push(model.theme.root)
     const within = (abs) => allowed.some((r) => isInsideReal(r, abs))
 
     const inside = (target) => {
