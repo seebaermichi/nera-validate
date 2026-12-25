@@ -157,6 +157,11 @@ function mostUsed(counts) {
 // which sitemap, feed and structured-data read.
 const DATE_KEYS = ['createdAt', ...PUBLISHED_KEYS, ...UPDATED_KEYS]
 
+// The date keys under which a boolean is a finding too: core copies a `true`
+// under `date` into `createdAt`, where plugin-utils' `orderDate` warns about
+// it, and a `false` silently gives the page the file date.
+const NO_FLAG_KEYS = ['createdAt', 'date']
+
 // `date-invalid`: a date key whose value plugin-utils' `toDate` cannot read,
 // the parser the plugins use. Core passes `createdAt` on anyway, so a page
 // list orders and prints the page by a bogus date, and the plugins drop the
@@ -164,10 +169,13 @@ const DATE_KEYS = ['createdAt', ...PUBLISHED_KEYS, ...UPDATED_KEYS]
 // still the text the author wrote; that also catches `2026-13-45` and
 // `2026-02-30`, which the tag would roll over into a real date. An empty
 // value is no finding: core falls back to the file date, as for a missing key.
+// Nor is a boolean, except under `NO_FLAG_KEYS`: `published: false` is a draft
+// flag, not a mistyped date, and plugin-utils' `pageDate` skips it as well.
 function collectDateFindings(meta, raw, file, findings) {
     for (const key of DATE_KEYS) {
         const value = meta[key]
         if (value === undefined || value === null || value === '') continue
+        if (typeof value === 'boolean' && !NO_FLAG_KEYS.includes(key)) continue
         if (toDate(value)) continue
         findings.push({
             file,
@@ -256,7 +264,8 @@ function collectCmsFindings({ cwd, model, guard, viewsInside }, findings) {
  *   - each page's frontmatter parses (yaml-parse)
  *   - a `createdAt` or published/updated date value reads as a date
  *     (date-invalid — a warning: the page would be ordered and printed by a
- *     bogus date, and the plugins drop it)
+ *     bogus date, and the plugins drop it); a boolean such as the draft flag
+ *     `published: false` is skipped, except under `createdAt` and `date`
  *   - a page's `page_data` (@nera-static/plugin-page-data) is a name or a list
  *     of names (page-data-type), each naming a data file inside the data folder
  *     (page-data-missing) that parses (page-data-invalid, at the data file);

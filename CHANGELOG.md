@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.16.1] - 2026-12-25
+
+### Fixed
+
+-   `date-invalid` no longer reports a boolean under `datePublished`,
+    `published`, `updated`, `updatedAt`, `lastmod` or `dateModified`:
+    `published: false` is a draft flag, not a mistyped date, and the build
+    skips it too. A boolean under `createdAt` or `date` still warns, and so
+    does a quoted `"false"`.
+
 ## [1.16.0] - 2026-12-25
 
 ### Added

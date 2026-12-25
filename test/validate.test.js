@@ -509,6 +509,33 @@ describe('validateSite', () => {
             expect(dated(frontmatter)).toEqual([])
         })
 
+        it.each([
+            'datePublished', 'published',
+            'updated', 'updatedAt', 'lastmod', 'dateModified',
+        ])('reports nothing for a boolean under %s, a flag and no date', (key) => {
+            expect(dated(`${key}: false\n`)).toEqual([])
+            expect(dated(`${key}: true\n`)).toEqual([])
+        })
+
+        it.each([
+            ['createdAt', 'false'],
+            ['createdAt', 'true'],
+            ['date', 'false'],
+            ['date', 'true'],
+            ['published', '"false"'],
+        ])('still warns on %s: %s', (key, value) => {
+            expect(dated(`${key}: ${value}\n`)).toEqual([{
+                file: 'pages/post.md',
+                line: 4,
+                severity: 'warning',
+                rule: 'date-invalid',
+                message:
+                    `\`${key}\` ${value} is not a date — pages ordered or ` +
+                    'printed by date get it wrong; write it as `YYYY-MM-DD`, ' +
+                    `e.g. \`${key}: 2026-10-25\``,
+            }])
+        })
+
         it('is silenced by ignore in config/validate.yaml', () => {
             writeValidSite()
             writeFiles(cwd, {
