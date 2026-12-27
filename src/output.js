@@ -4,10 +4,11 @@ import YAML from 'yaml'
 import { resolveSiteModel } from '@nera-static/core'
 import { splitFrontmatter } from '@nera-static/plugin-utils/frontmatter'
 import { walkFiles } from '@nera-static/plugin-utils/files'
-import { resolveOrigin } from '@nera-static/plugin-utils/urls'
+import { normalizeBasePath, resolveOrigin } from '@nera-static/plugin-utils/urls'
 import { isPlainObject } from '@nera-static/plugin-utils/values'
 import { PAGE_YAML_OPTIONS } from './frontmatter.js'
 import { parseHtml } from './html.js'
+import { createLinkIndex } from './links.js'
 import { OUTPUT_RULES, findLegalPages } from './output-rules.js'
 import {
     invalid,
@@ -120,13 +121,13 @@ function loadConfig(cwd, configFolder, findings, gate) {
     }
 }
 
-// The site's own host, resolved with plugin-utils' `resolveOrigin`, the way
-// plugin-canonical-links resolves its origin: `origin` in config/app.yaml, else
+// The site's own origin as a URL, resolved with plugin-utils' `resolveOrigin`,
+// the way plugin-canonical-links does: `origin` in config/app.yaml, else
 // `app_origin` in config/canonical-links.yaml. Null when neither is set or the
 // file does not parse — then only relative URLs count as the site's own.
 // canonical-links.yaml is read only when `origin` is blank, and only when
 // `gate` lets it be opened.
-function ownHost(cwd, model, gate) {
+function ownOrigin(cwd, model, gate) {
     const appOrigin = model.appConfig.origin
     const blank = typeof appOrigin !== 'string' || !appOrigin.trim().replace(/\/+$/, '')
     const canonical = path.resolve(cwd, model.folders.config, 'canonical-links.yaml')
@@ -141,7 +142,8 @@ function ownHost(cwd, model, gate) {
         return null // a broken canonical-links.yaml is the plugin's to report
     }
     try {
-        return new URL(origin).hostname.toLowerCase() || null
+        const url = new URL(origin)
+        return url.hostname ? url : null
     } catch {
         return null
     }
@@ -203,8 +205,8 @@ function collapse(findings) {
 }
 
 /**
- * Check a site's BUILT output for accessibility, privacy, legal-notice and
- * structured-data problems a parser can decide.
+ * Check a site's BUILT output for accessibility, privacy, legal-notice,
+ * structured-data and link problems a parser can decide.
  * Read-only, like validateSite, but over `dir` (default `public/`) rather than
  * the sources — its HTML, and its CSS and JavaScript for the rules that read
  * them — so it needs a build first and throws when there is no HTML to read.
@@ -259,7 +261,12 @@ export function validateOutput({
     // whatever its extension.
     const rootFindings = []
     const gate = createFileGate({ guard, cwd }, rootFindings)
-    const outFiles = walkFiles(outDir, { dotfiles: true, within: guard.root, onSkip: gate }).sort()
+    const skipped = []
+    const onSkip = (abs) => {
+        skipped.push(abs)
+        gate(abs)
+    }
+    const outFiles = walkFiles(outDir, { dotfiles: true, within: guard.root, onSkip }).sort()
     const walk = (ext) => outFiles.filter((abs) => path.extname(abs) === ext)
     const htmlFiles = walk('.html')
     if (htmlFiles.length === 0) {
@@ -304,11 +311,20 @@ export function validateOutput({
         }
     })
 
+    const origin = ownOrigin(cwd, model, configGate)
     const site = {
-        ownHost: ownHost(cwd, model, configGate),
+        ownHost: origin?.hostname ?? null,
         allowedHosts: new Set(config.allowedHosts),
         legal: config.legal,
         legalPages: new Set(),
+        links: createLinkIndex({
+            outDir,
+            files: outFiles,
+            skipped,
+            pages,
+            basePath: normalizeBasePath(model.appConfig.base_path),
+            origin,
+        }),
     }
     if (levels['legal-outdated-law'] !== 'off') {
         site.legalPages = findLegalPages(pages, site)
@@ -316,11 +332,14 @@ export function validateOutput({
 
     const findings = []
     for (const page of pages) {
+        const file = rel(cwd, page.abs)
+        const reports = (id) => levels[id] !== 'off' && !page.ignored.includes(id) &&
+            !isIgnored({ rule: id, file }, config.ignore)
         for (const rule of htmlRules) {
             if (page.ignored.includes(rule.id)) continue
-            for (const hit of rule.check({ ...page, site })) {
+            for (const hit of rule.check({ ...page, site, reports })) {
                 findings.push({
-                    file: rel(cwd, page.abs),
+                    file,
                     line: hit.line,
                     severity: levels[rule.id],
                     rule: rule.id,

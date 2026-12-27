@@ -432,11 +432,18 @@ const BUILT_PAGE = '<!DOCTYPE html>\n<html lang="en">\n<head><title>T</title></h
     '<footer><a href="/imprint.html">Imprint</a> <a href="/privacy.html">Privacy</a></footer>' +
     '</body>\n</html>\n'
 
+// A built page and the two its footer links to.
+const BUILT_SITE = {
+    'public/index.html': BUILT_PAGE,
+    'public/imprint.html': BUILT_PAGE,
+    'public/privacy.html': BUILT_PAGE,
+}
+
 describe('validateOutput — root', () => {
     const checkOutput = (options = {}) => validateWatched({ cwd, ...options }, validateOutput)
 
     beforeEach(() => {
-        writeFiles(cwd, { 'public/index.html': BUILT_PAGE })
+        writeFiles(cwd, BUILT_SITE)
     })
 
     it('checks clean output inside the site without a finding', () => {
@@ -707,7 +714,7 @@ describe('trustPackageTheme', () => {
     })
 
     it('lets validateOutput read nothing of a theme above the site or linked out', () => {
-        writeFiles(cwd, { 'public/index.html': BUILT_PAGE })
+        writeFiles(cwd, BUILT_SITE)
         useTheme('docs')
         writeFiles(themeIn(base), THEME)
         expect(validateUntrusted(validateOutput)).toEqual([])

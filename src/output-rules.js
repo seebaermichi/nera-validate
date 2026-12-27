@@ -1,5 +1,7 @@
 import { findAll, findOne, textContent } from 'domutils'
+import { srcsetUrls } from '@nera-static/plugin-utils/urls'
 import { isPlainObject } from '@nera-static/plugin-utils/values'
+import { isOwnHost } from './links.js'
 
 const all = (document, test) => findAll(test, document.children)
 const named = (...names) => (el) => names.includes(el.name)
@@ -54,6 +56,22 @@ function isFocusable(el) {
     }
 }
 
+// The skip link that goes nowhere, as `{ link, id }`: the page's first
+// focusable element jumps to an `id` no element has. Null otherwise.
+function deadSkipLink(document) {
+    const link = findOne(isFocusable, document.children)
+    const href = link?.name === 'a' ? attr(link, 'href') : ''
+    if (!href.startsWith('#') || href.length < 2) return null
+    let id
+    try {
+        id = decodeURIComponent(href.slice(1))
+    } catch {
+        id = href.slice(1)
+    }
+    if (findOne((el) => el.attribs.id === id, document.children)) return null
+    return { link, id }
+}
+
 // The primary subtag of a language tag (`de-AT` → `de`), for comparing a
 // link's `hreflang` with the `lang` its text is in.
 const primary = (tag) => tag.trim().toLowerCase().split('-')[0]
@@ -76,12 +94,6 @@ function hostOf(url) {
         return null
     }
 }
-
-const bare = (host) => host.replace(/^www\./, '')
-
-// The site's own host counts with and without a leading `www.`.
-const isOwnHost = (host, site) =>
-    Boolean(site.ownHost) && bare(host) === bare(site.ownHost)
 
 const isThirdParty = (host, site) =>
     Boolean(host) && !isOwnHost(host, site) && !site.allowedHosts.has(host)
@@ -545,13 +557,32 @@ function jsonLdFinding(code) {
     }
 }
 
+// ── Link helpers ────────────────────────────────────────────────────────────
+
+// The page's links to this site, `{ el, target }` in document order, with
+// `target` as `site.links.resolve` (src/links.js) gives it.
+const ownLinks = ({ document, url, site }) =>
+    all(document, (el) => ['a', 'area'].includes(el.name) && attr(el, 'href'))
+        .map((el) => ({ el, target: site.links.resolve(attr(el, 'href'), { document, url }) }))
+        .filter(({ target }) => target?.path)
+
+// The image URLs an element names: an `<img>`'s `src` and `srcset`, and the
+// `srcset` of a `<source>` in a `<picture>`.
+function imageUrls(el) {
+    if (el.name === 'img') return [attr(el, 'src'), ...srcsetUrls(el.attribs.srcset)].filter(Boolean)
+    if (el.name === 'source' && el.parent?.name === 'picture') return srcsetUrls(el.attribs.srcset)
+    return []
+}
+
 // The rule catalogue for `validateOutput`. Each rule gets one parsed page and
 // returns `{ line, message }` hits; the caller adds file, source and the
 // configured severity. Rule ids are stable once released —
 // the platform keys on them — and `level` is the default when
 // config/validate.yaml says nothing (`warning`, or `off` for opt-in rules).
 // A page rule also gets `url` (the output file's site path) and `site` (own
-// host, allowed hosts, legal config and legal pages). A rule with `kind: 'css'`
+// host, allowed hosts, legal config, legal pages, and `links`, the index of
+// src/links.js), and `reports(id)`, whether another rule is active on this page,
+// so that two rules do not report one spot. A rule with `kind: 'css'`
 // gets each CSS file in the output instead, as `{ text, site }` — plain text,
 // no CSS parser — and a page rule may read CSS or JavaScript files too, through
 // `checkCss` / `checkJs`. Hits on those files carry no `source`.
@@ -748,13 +779,9 @@ export const OUTPUT_RULES = [
                         'to the `id` of its `<main>` (WCAG 2.4.1)',
                 }]
             }
-            let id
-            try {
-                id = decodeURIComponent(href.slice(1))
-            } catch {
-                id = href.slice(1)
-            }
-            if (findOne((el) => el.attribs.id === id, document.children)) return []
+            const dead = deadSkipLink(document)
+            if (!dead) return []
+            const { id } = dead
             return [{
                 line: lineOf(first),
                 message:
@@ -1035,6 +1062,93 @@ export const OUTPUT_RULES = [
                 return [{
                     line: start + code.slice(0, finding.offset).split('\n').length - 1,
                     message: finding.message,
+                }]
+            })
+        },
+    },
+    {
+        id: 'link-broken',
+        level: 'warning',
+        check({ lineOf, site, ...page }) {
+            return ownLinks({ ...page, site })
+                .filter(({ target }) => !site.links.exists(target.path))
+                .map(({ el, target }) => ({
+                    line: lineOf(el),
+                    message:
+                        `link ${describe(el, ['href'])} leads to \`${target.path}\`, ` +
+                        'but the built site has no such page or file — visitors ' +
+                        'get a 404; fix the `href` (upper and lower case count), ' +
+                        'or add the missing page or file',
+                }))
+        },
+    },
+    {
+        id: 'link-anchor',
+        level: 'warning',
+        check({ lineOf, site, reports, ...page }) {
+            const skip = reports('a11y-skip-link') ? deadSkipLink(page.document)?.link : null
+            return ownLinks({ ...page, site }).flatMap(({ el, target }) => {
+                const { path, fragments } = target
+                if (el === skip || fragments.length === 0) return []
+                const [id] = fragments
+                if (id.toLowerCase() === 'top') return []
+                const to = site.links.page(path)
+                if (!to || fragments.some((f) => site.links.hasTarget(to, f))) return []
+                // No path for a jump within the page, so that a layout's link
+                // reads the same on every page and collapses.
+                const where = to.url === page.url ? 'this page' : `the page \`${path}\``
+                return [{
+                    line: lineOf(el),
+                    message:
+                        `link ${describe(el, ['href'])} jumps to \`#${id}\`, but ` +
+                        `${where} has no element with \`id="${id}"\` — the ` +
+                        'link does not reach the place it names; fix the part ' +
+                        'after `#`, or add the `id` to the target element',
+                }]
+            })
+        },
+    },
+    {
+        id: 'link-image',
+        level: 'warning',
+        check({ document, url, lineOf, site }) {
+            return all(document, named('img', 'source')).flatMap((el) => {
+                const missing = new Set(imageUrls(el).flatMap((src) => {
+                    const target = site.links.resolve(src, { document, url })
+                    if (!target?.path || site.links.hasFile(target.path)) return []
+                    return [`\`${src}\` (\`${target.path}\`)`]
+                }))
+                if (missing.size === 0) return []
+                return [{
+                    line: lineOf(el),
+                    message:
+                        `\`<${el.name}>\` loads ${[...missing].join(', ')}, but the ` +
+                        'built site has no such file — visitors see a broken ' +
+                        'image; fix the path (upper and lower case count), or ' +
+                        'add the file under `assets/`',
+                }]
+            })
+        },
+    },
+    {
+        id: 'link-language',
+        level: 'warning',
+        check({ lineOf, site, ...page }) {
+            const from = primary(htmlLang(page.document))
+            if (!from) return []
+            return ownLinks({ ...page, site }).flatMap(({ el, target }) => {
+                const to = site.links.page(target.path)
+                const lang = to && primary(htmlLang(to.document))
+                if (!lang || lang === from) return []
+                if (attr(el, 'hreflang') || primary(attr(el, 'lang')) === lang) return []
+                return [{
+                    line: lineOf(el),
+                    message:
+                        `link ${describe(el, ['href'])} leads from a page in ` +
+                        `\`${from}\` to \`${target.path}\`, a page in \`${lang}\` — ` +
+                        'visitors land in another language; link the ' +
+                        `\`${from}\` page, or, if the change is intended, ` +
+                        `announce it with \`hreflang="${lang}"\``,
                 }]
             })
         },

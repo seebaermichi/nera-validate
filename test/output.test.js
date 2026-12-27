@@ -48,12 +48,23 @@ const doc = ({
         '',
     ].join('\n')
 
-// A minimal built site: config, one source page, and its output file.
+// The same page in German, below `/de/`, linking to the German legal pages.
+const germanPage = cleanPage(' lang="de"').replaceAll('href="/', 'href="/de/')
+
+// The pages the legal footer links to, in the output folder `dir`.
+const legalPages = (dir = 'public', page = cleanPage()) => ({
+    [`${dir}/imprint.html`]: page,
+    [`${dir}/privacy.html`]: page,
+})
+
+// A minimal built site: config, one source page, its output file and the
+// legal pages.
 function writeBuiltSite() {
     writeFiles(cwd, {
         'config/app.yaml': 'name: Test\nlang: en\n',
         'pages/index.md': '---\nlayout: pages/default.pug\n---\n# Hi\n',
         'public/index.html': cleanPage(),
+        ...legalPages(),
     })
 }
 
@@ -81,7 +92,7 @@ describe('validateOutput', () => {
 
     it('reads another output folder via `dir`', () => {
         writeBuiltSite()
-        writeFiles(cwd, { 'dist/index.html': cleanPage('') })
+        writeFiles(cwd, { 'dist/index.html': cleanPage(''), ...legalPages('dist') })
         const results = validateOutput({ cwd, dir: 'dist' })
         expect(results).toHaveLength(1)
         expect(results[0].file).toBe('dist/index.html')
@@ -140,7 +151,10 @@ describe('validateOutput', () => {
 
         it('stays silent when lang is set', () => {
             writeBuiltSite()
-            writeFiles(cwd, { 'public/de/index.html': cleanPage(' lang="de"') })
+            writeFiles(cwd, {
+                'public/de/index.html': germanPage,
+                ...legalPages('public/de', germanPage),
+            })
             expect(validateOutput({ cwd })).toEqual([])
         })
     })
@@ -165,6 +179,8 @@ describe('validateOutput', () => {
                         '<a href="/de/" hreflang="de" target="_blank">Deutsch</a></main>',
                     ],
                 }),
+                'public/de/index.html': germanPage,
+                ...legalPages('public/de', germanPage),
                 'public/site.css': 'html { scroll-behavior: smooth; }\n',
             })
             expect(validateOutput({ cwd })).toEqual([])
