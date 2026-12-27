@@ -27,6 +27,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 -   `nera-validate --output --external` prints those results as a report of
     their own after the normal one, broken and not confirmed links apart. They
     never change the exit code. `formatExternalResults()` is the formatter.
+-   `links.allowed_paths` in `config/validate.yaml`: site paths the host adds
+    after the build, such as a redirect or a demo copied in by the deployment.
+    `link-broken` and `link-image` accept such a path and everything below it.
+
+### Fixed
+
+-   On a site with `base_path`, `legal-imprint-link` and `legal-privacy-link`
+    no longer warn on every page although the page set under `legal.imprint`
+    or `legal.privacy` is linked, and `legal-outdated-law` finds the legal
+    pages there. The path may be written with or without `base_path`.
 
 ## [1.16.1] - 2026-12-25
 

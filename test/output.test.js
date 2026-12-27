@@ -1115,6 +1115,39 @@ describe('validateOutput', () => {
                 ])
                 expect(hits[0].message).toContain('no link to the imprint (`/de/impressum.html`)')
             })
+
+            it.each([
+                ['without base_path', '/imprint.html'],
+                ['with base_path', '/sub/imprint.html'],
+            ])('match a page under base_path, configured %s', (_, configured) => {
+                writeBuiltSite()
+                writeFiles(cwd, {
+                    'config/app.yaml': 'name: Test\nbase_path: /sub\norigin: https://example.com\n',
+                    'config/validate.yaml': `legal:\n  imprint:\n    en: ${configured}\n`,
+                    'public/index.html': bare('en', ['<a href="/sub/imprint.html">x</a>']),
+                    'public/blog/a.html': bare('en', ['<a href="../imprint">x</a>']),
+                    'public/blog/b.html': bare('en', ['<a href="https://example.com/sub/imprint.html">x</a>']),
+                    'public/imprint.html': bare('en', ['<a href="#">x</a>']),
+                    'public/privacy.html': bare('en', ['<a href="/sub/privacy.html">Imprint</a>']),
+                })
+                expect(validateOutput({ cwd })
+                    .filter((r) => r.rule === 'legal-imprint-link').map((r) => r.file))
+                    .toEqual(['public/privacy.html'])
+            })
+
+            it('accept a legal page that sites below one host share', () => {
+                writeBuiltSite()
+                writeFiles(cwd, {
+                    'config/app.yaml': 'name: Test\nbase_path: /sub\norigin: https://example.com\n',
+                    'config/validate.yaml': 'legal:\n  imprint:\n    en: /shared/imprint.html\n',
+                    'public/index.html': bare('en', ['<a href="https://example.com/shared/imprint.html">x</a>']),
+                    'public/imprint.html': bare('en', []),
+                    'public/privacy.html': bare('en', []),
+                })
+                expect(validateOutput({ cwd })
+                    .filter((r) => r.rule === 'legal-imprint-link').flatMap((r) => r.files.map((f) => f.file)))
+                    .toEqual(['public/imprint.html', 'public/privacy.html'])
+            })
         })
 
         describe('legal-outdated-law', () => {
@@ -1160,6 +1193,25 @@ describe('validateOutput', () => {
                 }, 'legal:\n  privacy:\n    en: /rechtliches/datenschutz.html\n')
                 expect(hits).toEqual([
                     expect.objectContaining({ file: 'public/rechtliches/datenschutz.html', line: 8 }),
+                ])
+            })
+
+            it.each([
+                ['by link text', undefined],
+                ['configured', 'legal:\n  privacy:\n    en: /privacy.html\n'],
+                ['configured with base_path', 'legal:\n  privacy:\n    en: /sub/privacy.html\n'],
+            ])('finds the page under base_path, %s', (_, config) => {
+                writeBuiltSite()
+                const page = doc({ body: ['<main><h1>Hi</h1>', '<p>§ 25 TTDSG</p>', '</main>'] })
+                    .replaceAll('href="/', 'href="/sub/')
+                writeFiles(cwd, {
+                    'config/app.yaml': 'name: Test\nbase_path: /sub\n',
+                    ...(config && { 'config/validate.yaml': config }),
+                    'public/index.html': page,
+                    'public/privacy.html': page,
+                })
+                expect(validateOutput({ cwd }).filter((r) => r.rule === 'legal-outdated-law')).toEqual([
+                    expect.objectContaining({ file: 'public/privacy.html', line: 8 }),
                 ])
             })
         })
@@ -1671,6 +1723,15 @@ describe('validateOutput', () => {
             ['config-invalid, allowed_hosts not a list', 'config-invalid',
                 { 'config/validate.yaml': 'privacy:\n  allowed_hosts: cdn.example.org\n' },
                 'write it as `allowed_hosts: [cdn.example.org]`'],
+            ['config-invalid, links not a mapping', 'config-invalid',
+                { 'config/validate.yaml': 'links: [/demo]\n' },
+                'put `allowed_paths:` under it'],
+            ['config-invalid, allowed_paths not a list', 'config-invalid',
+                { 'config/validate.yaml': 'links:\n  allowed_paths: /demo\n' },
+                'write it as `allowed_paths: [/themes/demo]`'],
+            ['config-invalid, links.allowed_paths has no site path', 'config-invalid',
+                { 'config/validate.yaml': 'links:\n  allowed_paths: [demo]\n' },
+                'use a site path starting with `/`, such as /themes/demo'],
             ['config-invalid, legal.privacy not a mapping', 'config-invalid',
                 { 'config/validate.yaml': 'legal:\n  privacy: [/x.html]\n' },
                 'write it as `privacy: { de: /de/datenschutz.html }`'],

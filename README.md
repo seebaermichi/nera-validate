@@ -282,16 +282,18 @@ host](#the-sites-own-host) is checked like a relative one. `mailto:`, `tel:`,
 
 **Paths your host adds after the build** (a redirect in Netlify's `_redirects`,
 a demo copied in by the deployment) are not in `public/`, so `link-broken`
-reports links to them. List the pages that link there:
+and `link-image` report links to them. List those paths:
 
 ```yaml
 # config/validate.yaml
-ignore:
-  link-broken: [public/themes.html]
+links:
+  allowed_paths: [/themes/blog]
 ```
 
-`ignore` takes the page with the link, not the target, so it silences the rule
-for every link on that page.
+A path starts with `/`, is written without `base_path` and covers itself and
+everything below it: `/themes/blog` covers `/themes/blog/plain/`, not
+`/themes/blogger`. A page that is in `public/` is checked as usual, also below
+such a path.
 
 ### External links
 
@@ -404,15 +406,20 @@ legal:
 privacy:
   allowed_hosts:             # third-party hosts you have accounted for
     - cdn.example.org
+links:
+  allowed_paths:             # paths your host adds after the build
+    - /themes/blog
 ignore:                      # rule id → paths it stays silent on
   a11y-h1: [public/tags]
 ```
 
-`ignore` is described under [Ignoring paths](#ignoring-paths).
+`ignore` is described under [Ignoring paths](#ignoring-paths), `links` under
+[Links](#links). A legal path is matched with and without `base_path`.
 
-A level other than `error`, `warning` or `off`, a legal path not starting with
-`/`, or a URL instead of a host name is reported as `config-invalid` and
-ignored. Rule ids this version does not know are ignored silently.
+A level other than `error`, `warning` or `off`, a legal or allowed path not
+starting with `/`, or a URL instead of a host name is reported as
+`config-invalid` and ignored. Rule ids this version does not know are ignored
+silently.
 
 To silence rules on one page, list them in its frontmatter:
 

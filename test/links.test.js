@@ -44,7 +44,9 @@ describe('link-broken', () => {
             rule: 'link-broken',
             message: 'link `<a href="../gone.html?x=1">` leads to `/gone.html`, but the ' +
                 'built site has no such page or file — visitors get a 404; fix the ' +
-                '`href` (upper and lower case count), or add the missing page or file',
+                '`href` (upper and lower case count), or add the missing page or file; if ' +
+                'the host adds it after the build, list its path under `links.allowed_paths` ' +
+                'in config/validate.yaml',
             source: 'pages/blog/post.md',
         }])
     })
@@ -174,6 +176,33 @@ describe('link-broken', () => {
         expect(check({
             'index.html': htmlPage('<a href="/docs/any.html#a">x</a><a href="/docs/">x</a><a href="/x#a">x</a>\n<a href="/docs-2/">x</a>'),
         }).map((f) => [f.rule, f.line])).toEqual([['link-broken', 6]])
+    })
+
+    describe('through a second name of a folder that holds a link out of the site', () => {
+        beforeEach(() => {
+            const outside = tempDir('nera-validate-links-outside-')
+            writeFiles(outside, { 'x.html': htmlPage() })
+            fs.mkdirSync(path.join(cwd, 'public/a'), { recursive: true })
+            fs.symlinkSync(outside, path.join(cwd, 'public/a/docs'))
+            fs.symlinkSync(path.join(outside, 'x.html'), path.join(cwd, 'public/a/über.html'.normalize('NFD')))
+            fs.symlinkSync(path.join(cwd, 'public/a'), path.join(cwd, 'public/b'))
+        })
+
+        it('counts a target at or below the link as existing, under both names', () => {
+            const hrefs = ['docs/any.html#a', 'docs/', 'docs', 'über.html', 'über']
+                .flatMap((rest) => [`/a/${rest}`, `/b/${rest}`])
+            expect(check({
+                'index.html': htmlPage(hrefs.map((href) => `<a href="${href}">x</a>`).join('') +
+                    '<img src="/b/docs/a.png" alt="">'),
+            })).toEqual([])
+        })
+
+        it('still reports what is missing next to it, in the wrong case or by an encoded `..`', () => {
+            const hrefs = ['/b/gone.html', '/b/docs-2/', '/b/Docs/', '/B/docs/', '/index.html/docs', '/b%2F..%2Fa/docs/']
+            expect(check({
+                'index.html': htmlPage(hrefs.map((href) => `<a href="${href}">x</a>`).join('\n')),
+            }).map((f) => [f.rule, f.line])).toEqual(hrefs.map((_, i) => ['link-broken', 5 + i]))
+        })
     })
 })
 
@@ -328,13 +357,68 @@ describe('configuration', () => {
     })
 })
 
+describe('links.allowed_paths', () => {
+    const allow = (...paths) => ({ validate: `links:\n  allowed_paths: ${JSON.stringify(paths)}\n` })
+
+    it('covers a path the host adds and everything below it, for links and images', () => {
+        expect(check({
+            'index.html': htmlPage([
+                '<a href="/themes/blog">x</a>', '<a href="/themes/blog/">x</a>',
+                '<a href="/themes/blog/plain/#top-posts">x</a>', '<a href="/%C3%BCber/uns?x=1">x</a>',
+                '<img src="/themes/blog/a.png" alt="">',
+            ].join('\n')),
+        }, allow('/themes/blog/', '/über'))).toEqual([])
+    })
+
+    it('covers whole segments only and nothing outside the path', () => {
+        expect(check({
+            'index.html': htmlPage([
+                '<a href="/themes/blogger/">x</a>', '<a href="/themes/">x</a>', '<a href="/de/themes/blog/">x</a>',
+                '<a href="/themes/Blog/">x</a>', '<a href="/themes/blog/../gone.html">x</a>',
+                '<img src="/themes/blog.png" alt="">', '<a href="/themes/blog%2F..%2Fgone.html">x</a>',
+            ].join('\n')),
+        }, allow('/themes/blog')).map((f) => [f.rule, f.line]).sort((a, b) => a[1] - b[1])).toEqual([
+            ['link-broken', 5], ['link-broken', 6], ['link-broken', 7], ['link-broken', 8],
+            ['link-broken', 9], ['link-image', 10], ['link-broken', 11],
+        ])
+    })
+
+    it('still checks jump targets and languages of pages that are built below it', () => {
+        expect(rules(check({
+            'index.html': htmlPage('<a href="/demo/#gone">x</a><a href="/demo/de.html">x</a>'),
+            'demo/index.html': htmlPage(),
+            'demo/de.html': htmlPage('', { lang: 'de' }),
+        }, allow('/demo'))).sort()).toEqual(['link-anchor', 'link-language'])
+    })
+
+    it('is written without base_path', () => {
+        const files = { 'index.html': htmlPage('<a href="/sub/demo/">x</a>') }
+        const app = 'base_path: /sub\n'
+        expect(check(files, { app, ...allow('/demo') })).toEqual([])
+        expect(rules(check(files, { app, ...allow('/sub/demo') }))).toEqual(['link-broken'])
+    })
+
+    it('reports a value it cannot use, and keeps the rest', () => {
+        const unusable = ['demo', '//example.org/x', 'https://example.org/x', '/x?y', '/x#y', '/x/*', '/x/../y', 3]
+        const findings = check(
+            { 'index.html': htmlPage('<a href="/demo/">x</a>\n<a href="/x/y">x</a>') },
+            allow(...unusable, '/demo'),
+        )
+        expect(findings.map((f) => [f.rule, f.line])).toEqual([['link-broken', 6]])
+        const invalid = validateOutput({ cwd }).filter((r) => r.rule === 'config-invalid')
+        expect(invalid.map((r) => r.message.split(' — ')[0]))
+            .toEqual(unusable.map((p) => `links.allowed_paths has "${p}"`))
+        expect(invalid[0]).toMatchObject({ file: 'config/validate.yaml', severity: 'warning' })
+    })
+})
+
 describe('createLinkIndex', () => {
     const index = (options) => {
         const pages = [{ url: '/a b/index.html', ...parseHtml(htmlPage()) }]
         return {
             home: pages[0],
             links: createLinkIndex({
-                outDir: '/out', files: ['/out/a b/index.html'], skipped: [], pages,
+                outDir: '/out', files: ['/out/a b/index.html'], skipped: [], allowedPaths: [], pages,
                 basePath: '', origin: null, ...options,
             }),
         }

@@ -8,7 +8,7 @@ import { normalizeBasePath, resolveOrigin } from '@nera-static/plugin-utils/urls
 import { isPlainObject } from '@nera-static/plugin-utils/values'
 import { PAGE_YAML_OPTIONS } from './frontmatter.js'
 import { parseHtml } from './html.js'
-import { LINK_EXTERNAL_RULE, createLinkIndex } from './links.js'
+import { LINK_EXTERNAL_RULE, createLinkIndex, decode } from './links.js'
 import { OUTPUT_RULES, findLegalPages } from './output-rules.js'
 import {
     invalid,
@@ -76,11 +76,35 @@ function readAllowedHosts(config, file, findings) {
     }).map((host) => host.toLowerCase())
 }
 
+// `links.allowed_paths`: site paths the host adds after the build, such as a
+// redirect or a copied-in demo. Each covers itself and everything below it.
+// Returned in the spelling of a resolved link: decoded, NFC, no trailing slash.
+function readAllowedPaths(config, file, findings) {
+    const value = config.links?.allowed_paths
+    if (value == null) return []
+    if (!Array.isArray(value)) {
+        findings.push(invalid(file,
+            'links.allowed_paths must be a list of site paths — write it as ' +
+            '`allowed_paths: [/themes/demo]`; ignoring it'))
+        return []
+    }
+    return value.filter((p) => {
+        if (typeof p === 'string' && /^\/(?!\/)[^?#*]*$/.test(p) && !p.split('/').includes('..')) {
+            return true
+        }
+        findings.push(invalid(file,
+            `links.allowed_paths has "${p}" — use a site path starting with ` +
+            '`/`, such as /themes/demo, without `*`, `..`, `?` or `#` (it ' +
+            'covers everything below it); ignoring it'))
+        return false
+    }).map((p) => decode(p).normalize('NFC').replace(/\/+$/, ''))
+}
+
 // Read config/validate.yaml: rule levels over the rule defaults, the legal pages,
-// the allowed third-party hosts and the per-rule ignored paths. A missing file
-// means the defaults. A broken file or an unusable value is reported as a
-// finding and otherwise ignored. `gate` (src/root.js `createFileGate`) decides
-// whether the file may be opened.
+// the allowed third-party hosts, the paths the host adds and the per-rule
+// ignored paths. A missing file means the defaults. A broken file or an unusable
+// value is reported as a finding and otherwise ignored. `gate` (src/root.js
+// `createFileGate`) decides whether the file may be opened.
 function loadConfig(cwd, configFolder, findings, gate) {
     const levels = {
         ...Object.fromEntries(OUTPUT_RULES.map((r) => [r.id, r.level])),
@@ -112,6 +136,12 @@ function loadConfig(cwd, configFolder, findings, gate) {
             '`allowed_hosts:` under it, a list of host names; ignoring it'))
         config.privacy = {}
     }
+    if (config.links != null && !isPlainObject(config.links)) {
+        findings.push(invalid(file,
+            'links must be a mapping with `allowed_paths` — put ' +
+            '`allowed_paths:` under it, a list of site paths; ignoring it'))
+        config.links = {}
+    }
 
     return {
         levels,
@@ -120,6 +150,7 @@ function loadConfig(cwd, configFolder, findings, gate) {
             privacy: readLegalPaths(config, 'privacy', file, findings),
         },
         allowedHosts: readAllowedHosts(config, file, findings),
+        allowedPaths: readAllowedPaths(config, file, findings),
         ignore: readIgnore(config, file, findings),
     }
 }
@@ -298,6 +329,7 @@ export function readOutput({
             outDir,
             files: outFiles,
             skipped,
+            allowedPaths: config.allowedPaths,
             pages,
             basePath: normalizeBasePath(model.appConfig.base_path),
             origin,
@@ -323,8 +355,9 @@ export const reportsOn = (page, id, { levels, ignore }) =>
  *
  * Every rule is a hint and a warning by default; `config/validate.yaml`
  * (`rules: { <id>: error|warning|off }`) promotes or disables rules, names the
- * legal pages (`legal: { imprint|privacy: { <lang>: <path> } }`) and the
- * accounted-for third-party hosts (`privacy: { allowed_hosts: [...] }`), and a
+ * legal pages (`legal: { imprint|privacy: { <lang>: <path> } }`), the
+ * accounted-for third-party hosts (`privacy: { allowed_hosts: [...] }`) and the
+ * paths the host adds after the build (`links: { allowed_paths: [...] }`), and a
  * page's frontmatter `validate_ignore: [<id>, …]` silences rules for its output
  * file. Results share validateSite's shape, plus `source` (the page behind the
  * output file, when there is one) and, on a collapsed finding, `files`.

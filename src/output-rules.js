@@ -1,7 +1,7 @@
 import { findAll, findOne, textContent } from 'domutils'
-import { srcsetUrls } from '@nera-static/plugin-utils/urls'
+import { srcsetUrls, stripBasePath } from '@nera-static/plugin-utils/urls'
 import { isPlainObject } from '@nera-static/plugin-utils/values'
-import { isOwnHost } from './links.js'
+import { decode, isOwnHost } from './links.js'
 
 const all = (document, test) => findAll(test, document.children)
 const named = (...names) => (el) => names.includes(el.name)
@@ -343,27 +343,24 @@ const htmlLang = (document) =>
 // A site path in one spelling for comparison: `/de/`, `/de/index.html` and
 // `/de/index` are the same page, as are `/x.html`, `/x` and `/x/`.
 const normalizePath = (p) =>
-    p.replace(/\/index(?:\.html)?$/, '/').replace(/\.html$/, '').replace(/(.)\/$/, '$1')
+    p.normalize('NFC').replace(/\/index(?:\.html)?$/, '/').replace(/\.html$/, '').replace(/(.)\/$/, '$1')
 
-// The normalized site path a link on the page at `url` points to, or null when
-// it leaves the site (another host, `mailto:`, …).
-function ownPath(href, url, site) {
-    let target
-    try {
-        target = new URL(href, `https://nera.invalid${url}`)
-    } catch {
-        return null
-    }
-    if (!['http:', 'https:'].includes(target.protocol)) return null
-    if (target.hostname !== 'nera.invalid' && !isOwnHost(target.hostname, site)) {
-        return null
-    }
-    try {
-        return normalizePath(decodeURI(target.pathname))
-    } catch {
-        return normalizePath(target.pathname)
-    }
+// The normalized site path a link on `page` points to, without `base_path`, or
+// null when it leaves the host (another host, `mailto:`, …). A path on the
+// site's own host outside `base_path` counts as written: sites below one host
+// may share their legal pages.
+function ownPath(href, page, site) {
+    const target = site.links.resolve(href, page)
+    if (target?.path) return normalizePath(target.path)
+    if (!target) return null
+    const { hostname, pathname } = new URL(target.external)
+    return isOwnHost(hostname, site) ? normalizePath(decode(pathname)) : null
 }
+
+// The normalized spellings of a path from `legal.<kind>`: as written, and
+// without `base_path` for a site that wrote it with it.
+const legalPaths = (configured, site) =>
+    [configured, stripBasePath(configured.normalize('NFC'), site.links.basePath)].map(normalizePath)
 
 // The page's links to its imprint or privacy policy: `{ configured, links }`,
 // where `configured` is the path from `legal.<kind>` for the page's language,
@@ -374,10 +371,10 @@ function legalLinks(kind, { document, url, site }) {
     const configured = site.legal[kind][lang] ?? site.legal[kind][primary(lang)]
     const links = all(document, (el) => el.name === 'a' && 'href' in el.attribs)
     if (configured) {
-        const want = normalizePath(configured)
+        const wanted = legalPaths(configured, site)
         return {
             configured,
-            links: links.filter((a) => ownPath(attr(a, 'href'), url, site) === want),
+            links: links.filter((a) => wanted.includes(ownPath(attr(a, 'href'), { document, url }, site))),
         }
     }
     if (lang && !HEURISTIC_LANGS.includes(primary(lang))) return null
@@ -406,13 +403,13 @@ export function findLegalPages(pages, site) {
             const found = legalLinks(kind, { ...page, site })
             if (!found) continue
             if (found.configured) {
-                legalPages.add(normalizePath(found.configured))
+                for (const p of legalPaths(found.configured, site)) legalPages.add(p)
                 continue
             }
             const key = `${kind}\0${primary(htmlLang(page.document))}`
             if (!counts.has(key)) counts.set(key, new Map())
             const targets = new Set(found.links
-                .map((a) => ownPath(attr(a, 'href'), page.url, site))
+                .map((a) => ownPath(attr(a, 'href'), page, site))
                 .filter(Boolean))
             for (const t of targets) {
                 counts.get(key).set(t, (counts.get(key).get(t) ?? 0) + 1)
@@ -1073,14 +1070,16 @@ export const OUTPUT_RULES = [
         level: 'warning',
         check({ lineOf, site, ...page }) {
             return ownLinks({ ...page, site })
-                .filter(({ target }) => !site.links.exists(target.path))
+                .filter(({ target: { path } }) => !site.links.exists(path) && !site.links.isAllowed(path))
                 .map(({ el, target }) => ({
                     line: lineOf(el),
                     message:
                         `link ${describe(el, ['href'])} leads to \`${target.path}\`, ` +
                         'but the built site has no such page or file — visitors ' +
                         'get a 404; fix the `href` (upper and lower case count), ' +
-                        'or add the missing page or file',
+                        'or add the missing page or file; if the host adds ' +
+                        'it after the build, list its path under ' +
+                        '`links.allowed_paths` in config/validate.yaml',
                 }))
         },
     },
@@ -1117,7 +1116,8 @@ export const OUTPUT_RULES = [
             return all(document, named('img', 'source')).flatMap((el) => {
                 const missing = new Set(imageUrls(el).flatMap((src) => {
                     const target = site.links.resolve(src, { document, url })
-                    if (!target?.path || site.links.hasFile(target.path)) return []
+                    if (!target?.path || site.links.hasFile(target.path) ||
+                        site.links.isAllowed(target.path)) return []
                     return [`\`${src}\` (\`${target.path}\`)`]
                 }))
                 if (missing.size === 0) return []
@@ -1127,7 +1127,9 @@ export const OUTPUT_RULES = [
                         `\`<${el.name}>\` loads ${[...missing].join(', ')}, but the ` +
                         'built site has no such file — visitors see a broken ' +
                         'image; fix the path (upper and lower case count), or ' +
-                        'add the file under `assets/`',
+                        'add the file under `assets/`; if the host adds it ' +
+                        'after the build, list its path under ' +
+                        '`links.allowed_paths` in config/validate.yaml',
                 }]
             })
         },

@@ -1,3 +1,4 @@
+import fssync from 'node:fs'
 import path from 'node:path'
 import { findAll, findOne } from 'domutils'
 import { stripBasePath } from '@nera-static/plugin-utils/urls'
@@ -6,6 +7,8 @@ import { stripBasePath } from '@nera-static/plugin-utils/urls'
 // site, an external URL or nothing to check, and whether the build holds that
 // path. Targets are looked up in the list of built files, never on disk, so a
 // lookup cannot leave the site root and is case-exact on every file system.
+// Only a site with links out of the root needs a look at its folders, too
+// (`unreadLookup`).
 
 // The rule id of `checkExternalLinks` (src/external-links.js). Not in
 // OUTPUT_RULES, whose rules run without the network.
@@ -23,7 +26,7 @@ export const isOwnHost = (host, site) =>
 
 // Decodes each run of escapes on its own: a stray `%`, which browsers leave as
 // it is, must not keep the escapes next to it (a space, an umlaut) encoded.
-const decode = (text) => text.replace(/(?:%[0-9a-f]{2})+/gi, (run) => {
+export const decode = (text) => text.replace(/(?:%[0-9a-f]{2})+/gi, (run) => {
     try {
         return decodeURIComponent(run)
     } catch {
@@ -40,6 +43,35 @@ const candidates = (target) => (target.endsWith('/')
     ? [`${target}index.html`]
     : [target, `${target}.html`, `${target}/index.html`])
 
+// Whether a site path lies at or below one of the `skipped` links, under any
+// name its folder has: `walkFiles` reports a link once, also when a second link
+// inside the site leads to its folder. A link is therefore known by where it
+// lies, its folder's real path plus its name. The lookup goes down from
+// `outDir` by the names each folder lists, so it is case-exact and no `..` can
+// leave the folder, and it stops at a skipped link without following it. The
+// last name is only compared, never opened.
+function unreadLookup(outDir, skipped) {
+    if (skipped.length === 0) return () => false
+    const unread = new Set(skipped.map((abs) =>
+        path.join(fssync.realpathSync(path.dirname(abs)), path.basename(abs))))
+    return (target) => {
+        const names = target.split('/').filter(Boolean)
+        try {
+            let folder = fssync.realpathSync(outDir)
+            for (const [i, name] of names.entries()) {
+                const entry = fssync.readdirSync(folder).find((e) => e.normalize('NFC') === name)
+                if (!entry) return false
+                const location = path.join(folder, entry)
+                if (unread.has(location)) return true
+                if (i < names.length - 1) folder = fssync.realpathSync(location)
+            }
+        } catch {
+            // A file used as a folder, or a dangling link: nothing below it.
+        }
+        return false
+    }
+}
+
 /**
  * The index the `link-*` rules look targets up in.
  *
@@ -49,22 +81,25 @@ const candidates = (target) => (target.endsWith('/')
  * @param {string[]} options.skipped the paths in it that lead outside the root,
  *     absolute; whatever lies at or below one counts as existing, because it is
  *     unread and reported already (path-outside-root)
+ * @param {string[]} options.allowedPaths the site paths the host adds after
+ *     the build (`links.allowed_paths`), without a trailing slash
  * @param {Array<{ url: string, document: object }>} options.pages the parsed
  *     HTML files
  * @param {string} options.basePath normalised, `''` or `'/sub'`
  * @param {URL|null} options.origin the site's own origin, when configured
  */
-export function createLinkIndex({ outDir, files, skipped, pages, basePath, origin }) {
+export function createLinkIndex({
+    outDir, files, skipped, allowedPaths, pages, basePath, origin,
+}) {
     const built = new Set(files.map((abs) => sitePath(outDir, abs)))
-    const unread = skipped.map((abs) => sitePath(outDir, abs))
+    const isUnread = unreadLookup(outDir, skipped)
     const pageByPath = new Map(pages.map((page) => [page.url.normalize('NFC'), page]))
     const base = decode(basePath).normalize('NFC')
     const site = { ownHost: origin?.hostname }
     const bases = new Map()
     const ids = new Map()
 
-    const hasFile = (target) => built.has(target) ||
-        unread.some((u) => target === u || target.startsWith(`${u}/`))
+    const hasFile = (target) => built.has(target) || isUnread(target)
 
     // The URL relative links on a page start from: its own, or `<base href>`.
     function baseUrl({ url, document }) {
@@ -79,6 +114,9 @@ export function createLinkIndex({ outDir, files, skipped, pages, basePath, origi
     }
 
     return {
+        /** The site's `base_path` in the spelling of a resolved path. */
+        basePath: base,
+
         /**
          * Where `href` on `page` leads: `{ path, fragments }` for a path of this
          * site (decoded, without `base_path` and query; `fragments` holds the
@@ -121,6 +159,14 @@ export function createLinkIndex({ outDir, files, skipped, pages, basePath, origi
 
         /** Whether the build holds a page or file served at `target`. */
         exists: (target) => candidates(target).some(hasFile),
+
+        /**
+         * Whether the host adds `target` after the build
+         * (`links.allowed_paths`). A `..` left in it was written encoded
+         * (`%2F..%2F`) and may lead out of the allowed path.
+         */
+        isAllowed: (target) => !target.split('/').includes('..') &&
+            allowedPaths.some((p) => target === p || target.startsWith(`${p}/`)),
 
         /** The parsed page served at `target`, or null (missing, or not HTML). */
         page(target) {
