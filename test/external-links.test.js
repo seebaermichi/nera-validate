@@ -1,9 +1,10 @@
 import { execFile } from 'node:child_process'
 import http from 'node:http'
+import path from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { tempDir, writeFiles } from '@nera-static/test-utils'
-import { checkExternalLinks, validateOutput } from '../index.js'
+import { checkExternalLinks, formatExternalResults, validateOutput } from '../index.js'
 
 let cwd
 let server
@@ -286,6 +287,123 @@ describe('validateOutput', () => {
         site({ 'index.html': linkPage(`${base}/status/404`, '/gone.html') })
         expect(validateOutput({ cwd }).map((f) => f.rule)).toContain('link-broken')
         expect(fetch).not.toHaveBeenCalled()
+        expect(requests).toEqual([])
+    })
+})
+
+describe('formatExternalResults', () => {
+    const finding = (file, status, message) =>
+        ({ file, line: 5, severity: 'warning', rule: 'link-external', message, url: 'https://x.example/', status })
+
+    it('lists broken links first and the not confirmed ones apart', () => {
+        expect(formatExternalResults([
+            finding('public/a.html', 'not-confirmed', 'link A'),
+            finding('public/a.html', 'broken', 'link B'),
+            finding('public/b.html', 'not-confirmed', 'link C'),
+        ])).toBe([
+            'Broken external links',
+            'public/a.html',
+            '  :5    warning  link B  link-external',
+            '',
+            'Not confirmed: these links may work in a browser',
+            'public/a.html',
+            '  :5    warning  link A  link-external',
+            'public/b.html',
+            '  :5    warning  link C  link-external',
+            '',
+            'External links: 1 broken, 2 not confirmed',
+            'They never change the exit code.',
+        ].join('\n'))
+    })
+
+    it('leaves out a section without findings', () => {
+        const broken = formatExternalResults([finding('public/a.html', 'broken', 'link B')])
+        expect(broken).not.toContain('Not confirmed:')
+        expect(broken).toContain('1 broken, 0 not confirmed')
+        const unconfirmed = formatExternalResults([finding('public/a.html', 'not-confirmed', 'link A')])
+        expect(unconfirmed).not.toContain('Broken external links')
+        expect(unconfirmed).toContain('0 broken, 1 not confirmed')
+    })
+
+    it('does not claim that the links work when there is nothing to report', () => {
+        expect(formatExternalResults([])).toBe('External links: nothing to report.')
+    })
+})
+
+// The bin as a process. Not spawnSync: it would block the server of this file.
+describe('nera-validate --output --external', () => {
+    const bin = path.resolve(import.meta.dirname, '../bin/nera-validate.js')
+    const runBin = (args, nodeArgs = []) => new Promise((resolve) => {
+        execFile(process.execPath, [...nodeArgs, bin, ...args], {
+            cwd, env: { ...process.env, NO_COLOR: '1' }, timeout: 8000,
+        }, (error, stdout, stderr) => resolve({ status: error ? error.code : 0, stdout, stderr }))
+    })
+
+    it('prints the external report after the normal one and exits 0', async () => {
+        site({ 'index.html': linkPage(`${base}/status/404`, `${base}/status/403`, '/gone.html') })
+        const { status, stdout } = await runBin(['--output', '--external'])
+        expect(status).toBe(0)
+        const [normal, external] = stdout.split('\nBroken external links\n')
+        expect(normal).toContain('link-broken')
+        expect(normal).not.toContain('link-external')
+        const [broken, unconfirmed] = external.split('\nNot confirmed: ')
+        expect(broken).toContain(`${base}/status/404`)
+        expect(broken).not.toContain(`${base}/status/403`)
+        expect(unconfirmed).toContain(`${base}/status/403`)
+        expect(unconfirmed).toContain('External links: 1 broken, 1 not confirmed')
+        expect(requests.sort()).toEqual(['/status/403', '/status/404'])
+    })
+
+    it('exits 0 with `link-external: error` too', async () => {
+        site({ 'index.html': linkPage(`${base}/status/404`) }, {
+            'config/validate.yaml': 'rules:\n  link-external: error\n',
+        })
+        const { status, stdout } = await runBin(['--output', '--external'])
+        expect(status).toBe(0)
+        expect(stdout).toContain('1 broken, 0 not confirmed')
+    })
+
+    it('exits 1 for an error of the output pass, though every external link works', async () => {
+        site({ 'index.html': linkPage(`${base}/ok`, '/gone.html') }, {
+            'config/validate.yaml': 'rules:\n  link-broken: error\n',
+        })
+        const { status, stdout } = await runBin(['--external', '--output'])
+        expect(status).toBe(1)
+        expect(stdout).toContain('External links: nothing to report.')
+    })
+
+    // `fetch` is read when checkExternalLinks is called, so a getter that
+    // throws makes the call itself fail.
+    it.each([
+        ['0', 0, 'warning'],
+        ['1', 1, 'error'],
+    ])('keeps the exit code %s when the external check fails', async (name, code, level) => {
+        site({ 'index.html': linkPage(`${base}/ok`, '/gone.html') }, {
+            'config/validate.yaml': `rules:\n  link-broken: ${level}\n`,
+        })
+        const breakFetch = 'data:text/javascript,' + encodeURIComponent(
+            'Object.defineProperty(globalThis, "fetch", { get() { throw new Error("no fetch") } })',
+        )
+        const { status, stdout, stderr } = await runBin(['--output', '--external'], ['--import', breakFetch])
+        expect(stderr).toContain('The external links could not be checked: no fetch')
+        expect(stdout).toContain('link-broken')
+        expect(status).toBe(code)
+    })
+
+    it('requests nothing without the flag', async () => {
+        site({ 'index.html': linkPage(`${base}/status/404`) })
+        const { status, stdout } = await runBin(['--output'])
+        expect(status).toBe(0)
+        expect(stdout).not.toContain('xternal links')
+        expect(requests).toEqual([])
+    })
+
+    it('asks for --output when it is missing', async () => {
+        site({ 'index.html': linkPage(`${base}/status/404`) })
+        const { status, stdout, stderr } = await runBin(['--external'])
+        expect(status).toBe(1)
+        expect(stdout).toBe('')
+        expect(stderr).toContain('add `--output`: nera-validate --output --external')
         expect(requests).toEqual([])
     })
 })

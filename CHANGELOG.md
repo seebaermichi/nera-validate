@@ -5,6 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+-   Four rules in `validateOutput` for where links and images of the built
+    site lead, all warnings, none of them using the network:
+    `link-broken` (a link to a page or file the build does not hold),
+    `link-anchor` (a jump target such as `#contact` that the target page does
+    not have), `link-image` (an `<img>` or `<picture>` file that is missing)
+    and `link-language` (a link into another language without `hreflang`, on a
+    site with two or more languages). `rules:`, `ignore:` and
+    `validate_ignore` work as for every other rule. `nera check` reports them
+    too, so a site can see new warnings after the update; the exit code stays
+    `0` unless you set one to `error`.
+-   `checkExternalLinks()`, an async function that requests every link to
+    another site once and returns `link-external` warnings with a `url` and a
+    `status`: `broken` (404, 410, unknown host) or `not-confirmed` (any other
+    error status, a timeout, a failed request). Only this function uses the
+    network, and only when called.
+-   `nera-validate --output --external` prints those results as a report of
+    their own after the normal one, broken and not confirmed links apart. They
+    never change the exit code. `formatExternalResults()` is the formatter.
+
 ## [1.16.1] - 2026-12-25
 
 ### Fixed

@@ -19,7 +19,9 @@ import {
     createPageDataContext,
     collectPageDataFindings,
 } from './src/page-data.js'
-import { formatResults, formatOutputResults, OUTPUT_NOTE } from './src/format.js'
+import {
+    formatResults, formatOutputResults, formatExternalResults, OUTPUT_NOTE,
+} from './src/format.js'
 import { validateOutput } from './src/output.js'
 import { checkExternalLinks } from './src/external-links.js'
 import {
@@ -31,8 +33,8 @@ import {
 } from './src/config.js'
 
 export {
-    formatResults, formatOutputResults, OUTPUT_NOTE, validateOutput,
-    checkExternalLinks,
+    formatResults, formatOutputResults, formatExternalResults, OUTPUT_NOTE,
+    validateOutput, checkExternalLinks,
     readCmsDeclaration, CMS_FIELD_TYPES,
 }
 

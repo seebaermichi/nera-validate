@@ -32,6 +32,14 @@ npx @nera-static/validate --output   # or `nera check`: the built public/ instea
 `public/` folder it stops with "run `nera build` first". Same exit code: `1`
 only when a finding has the level `error`.
 
+```bash
+npx @nera-static/validate --output --external   # also request the links to other sites
+```
+
+`--external` needs `--output` and prints a second report, which never changes
+the exit code (see [External links](#external-links)). Without it, nothing here
+uses the network.
+
 ## Library
 
 ```js
@@ -217,8 +225,8 @@ console.log(formatOutputResults(results))
 `validateSite` reads the sources;
 `validateOutput({ cwd, dir = 'public', root = cwd, trustPackageTheme = true })`
 reads what the build produced — the HTML, CSS and JavaScript in `public/` — and
-looks for accessibility, privacy, legal-notice and structured-data problems a
-parser can decide.
+looks for broken links and images, and for accessibility, privacy, legal-notice
+and structured-data problems a parser can decide.
 Plugin hooks never see the finished page (the layout's `<html lang>`, navigation,
 footer, loaded scripts and fonts), which is why this lives here and not in a
 plugin. It is read-only and throws "run `nera build` first" when the folder is
@@ -254,6 +262,75 @@ Results have the same shape as `validateSite`'s, plus:
 Every rule is a **warning** by default, so `nera check` exits `0` until you
 promote a rule to `error`. Opt-in rules are `off` until you enable them. Rule ids
 are stable.
+
+### Links
+
+| rule | finds | default |
+|---|---|---|
+| `link-broken` | a link (`<a>`, `<area>`) to a page or file of this site that the build does not hold | warning |
+| `link-anchor` | a link to a jump target (`#contact`, `/about.html#team`) when the target page has no element with that `id` (or `<a name>`). An empty `#`, `#top` and text fragments (`#:~:text=…`) are fine, and a dead skip link is left to `a11y-skip-link` | warning |
+| `link-image` | an `<img>` (`src`, `srcset`) or a `<source srcset>` in a `<picture>` that names a file of this site that the build does not hold | warning |
+| `link-language` | on a site whose pages have two or more `<html lang>` languages, a link to a page in another language, such as `/#contact` on an English page when `/` is German. A link that announces the change with `hreflang`, or has the target's `lang`, is fine | warning |
+| `link-external` | a link to another site that is broken or not confirmed; only with `--external`, see [External links](#external-links) | warning |
+
+A link is looked up the way a static host serves it: `/x` is `x`, `x.html` or
+`x/index.html`, and `/x/` is `x/index.html`. Upper and lower case count, also on
+macOS and Windows. `base_path`, a `<base href>`, query strings and encoded paths
+are understood, and an absolute URL with [the site's own
+host](#the-sites-own-host) is checked like a relative one. `mailto:`, `tel:`,
+`data:` and other schemes are skipped.
+
+**Paths your host adds after the build** (a redirect in Netlify's `_redirects`,
+a demo copied in by the deployment) are not in `public/`, so `link-broken`
+reports links to them. List the pages that link there:
+
+```yaml
+# config/validate.yaml
+ignore:
+  link-broken: [public/themes.html]
+```
+
+`ignore` takes the page with the link, not the target, so it silences the rule
+for every link on that page.
+
+### External links
+
+```js
+import { checkExternalLinks, formatExternalResults } from '@nera-static/validate'
+
+const links = await checkExternalLinks({ cwd: process.cwd() })
+console.log(formatExternalResults(links))
+```
+
+`checkExternalLinks` requests the links to other sites; `--external` runs it
+after the output pass. It takes `cwd`, `dir`, `root` and `trustPackageTheme` like
+`validateOutput`, and throws without a build. Every finding is a
+`link-external` warning with two extra fields, the requested `url` and a
+`status`:
+
+| `status` | when | what to do |
+|---|---|---|
+| `broken` | the server answers 404 or 410, or the host name does not exist | fix or remove the link |
+| `not-confirmed` | any other status from 400 up (401, 403, 429, 500, …), no answer in time, or a failed request | open it in a browser: many sites refuse automated requests to pages that work |
+
+When no external link gets an answer at all, a host name that was not found is
+`not-confirmed` too, since the machine is probably offline.
+
+- **Requests.** One `GET` per URL, however many pages link to it, without the
+  `#fragment`; redirects are followed and the body is not read. The user agent is
+  `nera-validate (link checker)`, and the site is not named.
+- **Limits.** `concurrency` (default `8`) requests run at a time, and each may
+  take `timeout` milliseconds (default `10000`), redirects included.
+- **Never a failed build.** Another site's server must not decide about yours,
+  so the level `error` counts as `warning`. `link-external: off`, `ignore` and
+  `validate_ignore` apply before anything is requested.
+- **`fetch`** replaces the global `fetch` for every request, for a proxy or
+  for tests.
+
+**On a server that checks sites of others, pass your own `fetch` or do not call
+this.** It requests whatever address a page names, including `localhost` and
+addresses in your internal network, and follows redirects there. The `fetch` you
+pass must refuse those, also after a redirect.
 
 ### Accessibility — WCAG 2.2 AA where machine-decidable
 
@@ -316,6 +393,7 @@ rules:
   a11y-img-alt: error        # promote: fails `nera check` and `nera build --check`
   a11y-target-blank: warning # enable an opt-in rule
   a11y-skip-link: off        # disable
+  link-external: off         # `--external` requests nothing
 legal:
   imprint:                   # per language, the page every page must link to
     de: /de/impressum.html
