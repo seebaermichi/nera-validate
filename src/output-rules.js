@@ -559,12 +559,14 @@ function jsonLdFinding(code) {
 
 // ── Link helpers ────────────────────────────────────────────────────────────
 
-// The page's links to this site, `{ el, target }` in document order, with
-// `target` as `site.links.resolve` (src/links.js) gives it.
-const ownLinks = ({ document, url, site }) =>
+// The page's links, `{ el, target }` in document order, with `target` as
+// `site.links.resolve` (src/links.js) gives it.
+export const pageLinks = ({ document, url, site }) =>
     all(document, (el) => ['a', 'area'].includes(el.name) && attr(el, 'href'))
         .map((el) => ({ el, target: site.links.resolve(attr(el, 'href'), { document, url }) }))
-        .filter(({ target }) => target?.path)
+
+// Those of them that stay on this site.
+const ownLinks = (page) => pageLinks(page).filter(({ target }) => target?.path)
 
 // The image URLs an element names: an `<img>`'s `src` and `srcset`, and the
 // `srcset` of a `<source>` in a `<picture>`.

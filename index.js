@@ -21,6 +21,7 @@ import {
 } from './src/page-data.js'
 import { formatResults, formatOutputResults, OUTPUT_NOTE } from './src/format.js'
 import { validateOutput } from './src/output.js'
+import { checkExternalLinks } from './src/external-links.js'
 import {
     readPluginKey,
     readValidateYaml,
@@ -31,6 +32,7 @@ import {
 
 export {
     formatResults, formatOutputResults, OUTPUT_NOTE, validateOutput,
+    checkExternalLinks,
     readCmsDeclaration, CMS_FIELD_TYPES,
 }
 

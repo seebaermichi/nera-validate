@@ -7,6 +7,10 @@ import { stripBasePath } from '@nera-static/plugin-utils/urls'
 // path. Targets are looked up in the list of built files, never on disk, so a
 // lookup cannot leave the site root and is case-exact on every file system.
 
+// The rule id of `checkExternalLinks` (src/external-links.js). Not in
+// OUTPUT_RULES, whose rules run without the network.
+export const LINK_EXTERNAL_RULE = 'link-external'
+
 // Stands in for the site's own host, which may not be configured.
 const PLACEHOLDER = 'https://nera.invalid'
 const PLACEHOLDER_HOST = new URL(PLACEHOLDER).hostname
