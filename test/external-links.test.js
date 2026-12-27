@@ -4,7 +4,7 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { tempDir, writeFiles } from '@nera-static/test-utils'
-import { checkExternalLinks, formatExternalResults, validateOutput } from '../index.js'
+import { checkExternalLinks, formatExternalResults, OUTPUT_NOTE, validateOutput } from '../index.js'
 
 let cwd
 let server
@@ -388,6 +388,17 @@ describe('nera-validate --output --external', () => {
         expect(stderr).toContain('The external links could not be checked: no fetch')
         expect(stdout).toContain('link-broken')
         expect(status).toBe(code)
+    })
+
+    // Past the 64 KiB a pipe holds, so an exit that does not wait for stdout
+    // would cut the report off.
+    it.each([[['--output']], [['--output', '--external']]])('prints a long report whole (%s)', async (args) => {
+        const links = Array.from({ length: 400 }, (_, i) => `/gone-${i}.html`)
+        site({ 'index.html': linkPage(`${base}/status/404`, ...links) })
+        const { status, stdout } = await runBin(args)
+        expect(status).toBe(0)
+        expect(stdout.length).toBeGreaterThan(64 * 1024)
+        expect(stdout).toContain(args.includes('--external') ? '1 broken, 0 not confirmed' : OUTPUT_NOTE)
     })
 
     it('requests nothing without the flag', async () => {

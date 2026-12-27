@@ -37,6 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     no longer warn on every page although the page set under `legal.imprint`
     or `legal.privacy` is linked, and `legal-outdated-law` finds the legal
     pages there. The path may be written with or without `base_path`.
+-   `nera-validate` prints a long report whole into a pipe. It exited before
+    the output was written, which cut the report off after 64 KiB.
 
 ## [1.16.1] - 2026-12-25
 

@@ -15,7 +15,7 @@ import {
 // pass `nera check` runs; this bin has no verbs, so it is a flag here.
 // `--external` adds a second report, the links to other sites: it is the only
 // part that uses the network, and it never decides the exit code, not even when
-// it fails. The explicit exit ends connection attempts that are still open.
+// it fails.
 const args = process.argv.slice(2)
 
 async function printExternalLinks() {
@@ -27,6 +27,13 @@ async function printExternalLinks() {
     }
 }
 
+// The explicit exit ends connection attempts that are still open. It waits for
+// stdout, or a long report into a pipe would be cut off.
+function exitAfterOutput(results) {
+    process.exitCode = hasErrors(results) ? 1 : 0
+    process.stdout.write('', () => process.exit())
+}
+
 try {
     if (args.includes('--external') && !args.includes('--output')) {
         throw new Error('`--external` checks the links of the built site — add ' +
@@ -36,11 +43,12 @@ try {
         const results = validateOutput({ cwd: process.cwd() })
         console.log(formatOutputResults(results))
         if (args.includes('--external')) await printExternalLinks()
-        process.exit(hasErrors(results) ? 1 : 0)
+        exitAfterOutput(results)
+    } else {
+        const results = validateSite({ cwd: process.cwd() })
+        console.log(formatResults(results))
+        exitAfterOutput(results)
     }
-    const results = validateSite({ cwd: process.cwd() })
-    console.log(formatResults(results))
-    process.exit(hasErrors(results) ? 1 : 0)
 } catch (error) {
     console.error('❌', error.message)
     process.exit(1)
