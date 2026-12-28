@@ -1,16 +1,17 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
+import { toDate } from '@nera-static/plugin-utils/dates'
 import { isInsideReal } from '@nera-static/plugin-utils/files'
 import { textOr } from '@nera-static/plugin-utils/values'
 import { isAlias, isMap, isScalar, isSeq, LineCounter, parseDocument } from 'yaml'
 
 // A site's optional `config/cms.yaml`: the editing schema Nera Pro, the hosted
-// editor, reads (labels, help texts, declared types, the entry keys of a list
-// of objects, page types with a target folder). Nera itself ignores the file.
-// This is the one reader of the format: Nera Pro's editor and the `cms-yaml-*`
-// rules of `validateSite` both use it, so they agree on what counts. The format
-// is documented at https://nera.js.org/docs/cms-yaml.html:
+// editor, reads (labels, help texts, declared types, default values, the entry
+// keys of a list of objects, page types with a target folder). Nera itself
+// ignores the file. This is the one reader of the format: Nera Pro's editor and
+// the `cms-yaml-*` rules of `validateSite` both use it, so they agree on what
+// counts. The format is documented at https://nera.js.org/docs/cms-yaml.html:
 //
 //     version: 1                     # optional, the only version so far
 //     page_types:
@@ -20,6 +21,7 @@ import { isAlias, isMap, isScalar, isSeq, LineCounter, parseDocument } from 'yam
 //             folder: posts          # relative to pages/
 //             fields:
 //                 date: { label: Published on, type: date, help: … }
+//                 is_post: { type: boolean, default: true }  # a new page's value
 //                 facts:
 //                     type: list_of_objects
 //                     entries:
@@ -49,12 +51,35 @@ export const CMS_FIELD_TYPES = ['string', 'boolean', 'date', 'number', 'list', '
 const VERSION = 1
 
 const PAGE_TYPE_KEYS = ['label', 'folder', 'fields']
-const FIELD_KEYS = ['label', 'help', 'type', 'entries']
+const FIELD_KEYS = ['label', 'help', 'type', 'default', 'entries']
 const ENTRY_KEYS = ['label', 'help']
 const LIST_OF_OBJECTS = 'list_of_objects'
 // Nera's own keys: `layout` picks the template, `lang` the language. The
 // editor never shows them as fields, so a declaration of one is dropped.
 const NERA_KEYS = ['layout', 'lang']
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
+// A number JSON can carry: `.inf` and `.nan` are numbers in YAML only.
+const isPlainScalar = (value) => ['string', 'boolean'].includes(typeof value) || Number.isFinite(value)
+const isScalarList = (value) => Array.isArray(value) && value.every(isPlainScalar)
+
+// Which default fits a declared type, and how a warning says so. A date is text
+// here, quoted or not: the reader resolves no timestamps. `list_of_objects` is
+// missing on purpose, it takes no default.
+const DEFAULTS = {
+    string: { fits: (value) => typeof value === 'string', expected: 'text' },
+    boolean: { fits: (value) => typeof value === 'boolean', expected: 'true or false' },
+    date: {
+        fits: (value) => typeof value === 'string' && ISO_DATE.test(value) && toDate(value) !== null,
+        expected: 'a date such as 2026-12-24',
+    },
+    number: { fits: (value) => Number.isFinite(value), expected: 'a number' },
+    list: { fits: isScalarList, expected: 'a list of plain values such as [news, garden]' },
+}
+const UNTYPED_DEFAULT = {
+    fits: (value) => isPlainScalar(value) || isScalarList(value),
+    expected: 'a plain value or a list of plain values',
+}
 
 /**
  * Read a site's `config/cms.yaml`. `null` without the file, else
@@ -62,12 +87,14 @@ const NERA_KEYS = ['layout', 'lang']
  * file, else in declared order:
  *
  *     [{ page_type, label, folder,
- *        fields: [{ name, label, help, type, entries: [{ name, label, help }] | null }] }]
+ *        fields: [{ name, label, help, type, default, entries: [{ name, label, help }] | null }] }]
  *
  * Arrays, not maps, so the declared order survives JSON whatever the names
  * (an object puts a key like `2024` first). Every attribute the file does not
- * give is `null`. Declared page types with no pages are included: nothing
- * here looks at `pages/`.
+ * give is `null`. `default` is the value a new page starts with, a text, a
+ * number, a boolean or a list of those; `false`, `0`, `''` and `[]` are
+ * declared values, only `null` means none. Declared page types with no pages
+ * are included: nothing here looks at `pages/`.
  *
  * @param {string} siteDir the site root, absolute
  * @returns {{ version: number, page_types: Array<object>|null,
@@ -136,13 +163,14 @@ function readVersion(reader, node, line) {
     if (isEmpty(target)) return
     if (isScalar(target) && target.type === 'PLAIN' && target.source === String(VERSION) && target.value === VERSION) return
 
-    const shown = shownVersion(target)
+    const shown = shownValue(target)
     warn(reader, line, `version: expected ${VERSION}, got ${shown}, the file is read as version ${VERSION}`)
 }
 
-// A rejected version as written: text in quotes (`"1"`), any other scalar in
-// its source text (`1.0`, not the 1 it means), a collection by its kind.
-function shownVersion(node) {
+// A rejected version or default as written: text in quotes (`"1"`), any other
+// scalar in its source text (`1.0`, not the 1 it means), a collection by its
+// kind.
+function shownValue(node) {
     if (isSeq(node)) return 'a list'
     if (!isScalar(node)) return 'a mapping'
     return typeof node.value === 'string' ? JSON.stringify(node.value) : node.source
@@ -227,7 +255,7 @@ function readFields(reader, node, line, where) {
 }
 
 function readField(reader, node, line, where) {
-    const field = { label: null, help: null, type: null, entries: null }
+    const field = { label: null, help: null, type: null, default: null, entries: null }
     const map = resolved(reader, node)
     if (isEmpty(map)) return field
     if (!isMap(map)) {
@@ -236,6 +264,7 @@ function readField(reader, node, line, where) {
     }
 
     let entriesLine = null
+    let defaultPair = null
     for (const pair of map.items) {
         const key = keyName(pair)
         const keyLine = reader.lineOf(pair.key, line)
@@ -247,6 +276,8 @@ function readField(reader, node, line, where) {
             field[key] = readText(reader, value, keyLine, `${where}: ${key}`)
         } else if (key === 'type') {
             field.type = readType(reader, value, keyLine, where)
+        } else if (key === 'default') {
+            defaultPair = pair
         } else {
             field.entries = readEntries(reader, pair.value, keyLine, where)
             entriesLine = keyLine
@@ -259,7 +290,32 @@ function readField(reader, node, line, where) {
         warn(reader, entriesLine, `${where}: entries only apply to type list_of_objects, not ${field.type}, ignored`)
         field.entries = null
     }
+    // Read last: what fits depends on the type, which may stand below it.
+    if (defaultPair) {
+        field.default = readDefault(reader, defaultPair.value, field, reader.lineOf(defaultPair.key, line), where)
+    }
     return field
+}
+
+// The value a new page starts with, `null` when none is given or it cannot be
+// used. It is never converted: `"true"` is no boolean and `3` is no text. An
+// unknown type was dropped before, so its default is read as one without a type.
+function readDefault(reader, node, field, line, where) {
+    const target = resolved(reader, node)
+    if (isEmpty(target)) return null
+
+    if (field.type === LIST_OF_OBJECTS || field.entries !== null) {
+        warn(reader, line, `${where}: a list of objects takes no default, ignored`)
+        return null
+    }
+
+    const value = isSeq(target) ? target.items.map((item) => scalarValue(reader, item)) : scalarValue(reader, target)
+    const { fits, expected } = field.type === null ? UNTYPED_DEFAULT : DEFAULTS[field.type]
+    if (fits(value)) return value
+
+    const ofType = field.type === null ? '' : ` for type ${field.type}`
+    warn(reader, line, `${where}: default: expected ${expected}${ofType}, got ${shownValue(target)}, ignored`)
+    return null
 }
 
 function readEntries(reader, node, line, where) {

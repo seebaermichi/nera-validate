@@ -122,7 +122,7 @@ or a `; ` — what to do about it, so it is actionable without this README.
 | `page-data-invalid` | error | a data file named in `page_data` is not valid YAML or cannot be read; at the data file and the parser's line, once per file |
 | `page-data-language` | warning | on a site with two or more languages (`lang` plus the keys of `translations` in `config/app.yaml`), a language map in a named data file — a map whose keys are all site languages — lacks one of them (or holds `null` for it), so the plugin falls back to `app.lang`; once per data file, field path (`themes[].audience`) and language, at the first such map |
 | `cms-yaml-unreadable` | warning | Nera Pro ignores `config/cms.yaml` whole: it is not valid YAML, has no mapping at the top level, is a symbolic link or is no file |
-| `cms-yaml-ignored` | warning | Nera Pro ignores one key or value in `config/cms.yaml` (an unknown key or type, a `folder` outside `pages/`, a `version` other than `1`); at its line, once per key or value |
+| `cms-yaml-ignored` | warning | Nera Pro ignores one key or value in `config/cms.yaml` (an unknown key or type, a `folder` outside `pages/`, a `default` that does not fit its `type`, a `version` other than `1`); at its line, once per key or value |
 | `cms-yaml-layout-missing` | warning | a page type key in `config/cms.yaml` names no template in the site's or the theme's views, and is no `folder:` key |
 | `include-unresolved` | error | an `include`/`extends` in the pug graph does not resolve |
 | `theme-shadowed` | warning | a `nera new` starter template hides the configured theme's file of the same name |
@@ -146,8 +146,8 @@ frontmatter key is `frontmatter_key` in `config/page-data.yaml` (default
 no finding.
 
 **`cms-yaml-*`.** `config/cms.yaml` is the optional editing schema for
-[Nera Pro](https://nera-pro.app): labels, help texts and types for a site's
-fields, described in [the cms.yaml reference](https://nera.js.org/docs/cms-yaml.html).
+[Nera Pro](https://nera-pro.app): labels, help texts, types and default
+values for a site's fields, described in [the cms.yaml reference](https://nera.js.org/docs/cms-yaml.html).
 The build ignores the file, so a mistake in it never breaks a site and every
 finding is a warning. The file is read with the reader Nera Pro uses, always
 from `config/cms.yaml`. While the configured theme does not resolve,
@@ -173,16 +173,19 @@ import { readCmsDeclaration, CMS_FIELD_TYPES } from '@nera-static/validate'
 const declaration = readCmsDeclaration(siteDir)
 // null without the file, else
 // { version: 1,
-//   page_types: [{ page_type, label, folder, fields: [{ name, label, help, type, entries }] }],
+//   page_types: [{ page_type, label, folder, fields: [{ name, label, help, type, default, entries }] }],
 //   warnings: [{ line, message }] }
 ```
 
 The reader behind the `cms-yaml-*` rules, for tools that work with the
 declaration itself. It never throws on a broken file: `page_types` is then
 `null` and `warnings` says why. Every attribute the file does not give is
-`null`, and `page_types`, `fields` and `entries` keep the order of the file. It
-follows no symbolic link out of the site. `CMS_FIELD_TYPES` lists the types a
-field can declare.
+`null`, and `page_types`, `fields` and `entries` keep the order of the file. A
+field's `default` is the value a new page starts with: a text, a number, a
+boolean or a list of those, never converted, and a date as the text
+`YYYY-MM-DD`. Test it against `null`, since `false`, `0`, `''` and `[]` are
+declared values. The reader follows no symbolic link out of the site.
+`CMS_FIELD_TYPES` lists the types a field can declare.
 
 ### Ignoring paths
 

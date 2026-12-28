@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.18.0] - 2026-12-28
+
+### Added
+
+-   A field in `config/cms.yaml` can declare `default:`, the value a new page
+    starts with in Nera Pro. `readCmsDeclaration()` returns it as `default` on
+    every field, `null` when the file gives none; `false`, `0`, `''` and `[]`
+    are declared values. A default that does not fit the field's `type`, such
+    as `"true"` for a `boolean` or `2026-02-30` for a `date`, is dropped with
+    a `cms-yaml-ignored` warning at its line, and so is one on a list of
+    objects. Without a `type`, a plain value or a list of plain values counts.
+    Until now the key was reported as unknown. The format stays version 1, and
+    existing files read as before.
+
 ## [1.17.0] - 2026-12-27
 
 ### Added

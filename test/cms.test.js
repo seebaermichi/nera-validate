@@ -41,7 +41,7 @@ page_types:
                     label: { label: Label, help: What the figure counts }
                     value: { label: Value, help: "The figure with its unit, e.g. 5 minutes" }
             image_note: { label: Exposure, help: "One line of camera data, e.g. 600 mm, f/4, ISO 800" }
-            is_post: { label: Mark as article, type: boolean, help: "Keep it on" }
+            is_post: { label: Mark as article, type: boolean, default: true, help: "Keep it on" }
     pages/default.pug:
         label: Page
         fields:
@@ -93,13 +93,14 @@ describe('readCmsDeclaration', () => {
                     label: 'Blog post',
                     folder: 'posts',
                     fields: [
-                        { name: 'title', label: 'Title', help: null, type: null, entries: null },
-                        { name: '2024_note', label: null, help: 'Kept as written', type: null, entries: null },
+                        { name: 'title', label: 'Title', help: null, type: null, default: null, entries: null },
+                        { name: '2024_note', label: null, help: 'Kept as written', type: null, default: null, entries: null },
                         {
                             name: 'facts',
                             label: null,
                             help: null,
                             type: 'list_of_objects',
+                            default: null,
                             entries: [
                                 { name: 'value', label: 'Value', help: null },
                                 { name: 'label', label: null, help: null },
@@ -140,7 +141,7 @@ describe('readCmsDeclaration', () => {
     it('reads a field with no attributes as declared, every attribute null', () => {
         const result = read('page_types:\n    pages/post.pug:\n        fields:\n            draft:\n')
 
-        expect(result.page_types[0].fields).toEqual([{ name: 'draft', label: null, help: null, type: null, entries: null }])
+        expect(result.page_types[0].fields).toEqual([{ name: 'draft', label: null, help: null, type: null, default: null, entries: null }])
         expect(result.warnings).toEqual([])
     })
 
@@ -158,6 +159,156 @@ describe('readCmsDeclaration', () => {
 
         expect(result.page_types[0].fields[0]).toMatchObject({ type: null, entries: [{ name: 'src', label: 'Picture', help: null }] })
         expect(result.warnings).toEqual([])
+    })
+
+    describe('a default value', () => {
+        const readField = (attributes) => {
+            const result = read(`page_types:\n    pages/post.pug:\n        fields:\n            x: ${attributes}\n`)
+            return { field: result.page_types[0].fields[0], warnings: result.warnings }
+        }
+
+        it.each([
+            ['string', 'Draft', 'Draft'],
+            ['string', '"  as written "', '  as written '],
+            ['string', '""', ''],
+            ['string', '2026-12-24', '2026-12-24'],
+            ['boolean', 'true', true],
+            ['boolean', 'false', false],
+            ['date', '2026-12-24', '2026-12-24'],
+            ['date', '"2028-02-29"', '2028-02-29'],
+            ['number', '0', 0],
+            ['number', '-1.5', -1.5],
+            ['list', '[]', []],
+            ['list', '[news, 2, false]', ['news', 2, false]],
+        ])('of type %s keeps %s as %j', (type, written, value) => {
+            const { field, warnings } = readField(`{ type: ${type}, default: ${written} }`)
+
+            expect(field).toEqual({ name: 'x', label: null, help: null, type, default: value, entries: null })
+            expect(warnings).toEqual([])
+        })
+
+        it.each([
+            ['Draft', 'Draft'],
+            ['"true"', 'true'],
+            ['false', false],
+            ['0', 0],
+            ['2026-12-24', '2026-12-24'],
+            ['[]', []],
+            ['[news, garden]', ['news', 'garden']],
+        ])('without a type keeps %s as %j', (written, value) => {
+            const { field, warnings } = readField(`{ default: ${written} }`)
+
+            expect(field).toMatchObject({ type: null, default: value })
+            expect(warnings).toEqual([])
+        })
+
+        it.each(['', '~', 'null'])('written as "%s" is none, silently', (written) => {
+            const { field, warnings } = readField(`{ type: boolean, default: ${written} }`)
+
+            expect(field.default).toBeNull()
+            expect(warnings).toEqual([])
+        })
+
+        const PLAIN_LIST = 'a list of plain values such as [news, garden]'
+
+        it.each([
+            ['string', 'true', 'text', 'true'],
+            ['string', '3', 'text', '3'],
+            ['string', '[a]', 'text', 'a list'],
+            ['boolean', '"true"', 'true or false', '"true"'],
+            ['boolean', 'yes', 'true or false', '"yes"'],
+            ['boolean', '1', 'true or false', '1'],
+            ['date', '24.12.2026', 'a date such as 2026-12-24', '"24.12.2026"'],
+            ['date', '2026-02-30', 'a date such as 2026-12-24', '"2026-02-30"'],
+            ['date', '2026-12-24T10:00:00Z', 'a date such as 2026-12-24', '"2026-12-24T10:00:00Z"'],
+            ['date', 'today', 'a date such as 2026-12-24', '"today"'],
+            ['date', '2026', 'a date such as 2026-12-24', '2026'],
+            ['number', '"3"', 'a number', '"3"'],
+            ['number', '.inf', 'a number', '.inf'],
+            ['number', '.nan', 'a number', '.nan'],
+            ['list', 'news', PLAIN_LIST, '"news"'],
+            ['list', '[{ a: 1 }]', PLAIN_LIST, 'a list'],
+            ['list', '[[a]]', PLAIN_LIST, 'a list'],
+            ['list', '[a, ~]', PLAIN_LIST, 'a list'],
+            ['list', '{ a: 1 }', PLAIN_LIST, 'a mapping'],
+        ])('of type %s drops %s and keeps the rest of the field', (type, written, expected, got) => {
+            const { field, warnings } = readField(`{ label: X, type: ${type}, default: ${written} }`)
+
+            expect(field).toEqual({ name: 'x', label: 'X', help: null, type, default: null, entries: null })
+            expect(warnings).toEqual([{
+                line: 4,
+                message: `page type "pages/post.pug", field "x": default: expected ${expected} ` +
+                    `for type ${type}, got ${got}, ignored`,
+            }])
+        })
+
+        it.each([['{ a: 1 }', 'a mapping'], ['[{ a: 1 }]', 'a list'], ['.inf', '.inf']])(
+            'without a type drops %s', (written, got) => {
+                const { field, warnings } = readField(`{ default: ${written} }`)
+
+                expect(field.default).toBeNull()
+                expect(warnings).toEqual([{
+                    line: 4,
+                    message: 'page type "pages/post.pug", field "x": default: expected a plain value ' +
+                        `or a list of plain values, got ${got}, ignored`,
+                }])
+            },
+        )
+
+        it.each([
+            ['{ type: list_of_objects, default: [] }', 'list_of_objects'],
+            ['{ default: [], entries: { src: { label: Picture } } }', null],
+        ])('is dropped for a list of objects: %s', (attributes, type) => {
+            const { field, warnings } = readField(attributes)
+
+            expect(field).toMatchObject({ type, default: null })
+            expect(warnings).toEqual([{
+                line: 4,
+                message: 'page type "pages/post.pug", field "x": a list of objects takes no default, ignored',
+            }])
+        })
+
+        it('is no key of an entry', () => {
+            const { field, warnings } = readField('{ type: list_of_objects, entries: { src: { default: a.jpg } } }')
+
+            expect(field.entries).toEqual([{ name: 'src', label: null, help: null }])
+            expect(warnings).toEqual([{
+                line: 4,
+                message: 'page type "pages/post.pug", field "x", entry "src": unknown key "default", ignored',
+            }])
+        })
+
+        it('is held to a type that stands below it, and named at its own line', () => {
+            const { field, warnings } = readField([
+                '',
+                '                default: "true"',
+                '                type: boolean',
+            ].join('\n'))
+
+            expect(field).toMatchObject({ type: 'boolean', default: null })
+            expect(warnings.map(({ line }) => line)).toEqual([5])
+        })
+
+        it('stays when the type is unknown, as for a field without one', () => {
+            const { field, warnings } = readField('{ type: toggle, default: true }')
+
+            expect(field).toMatchObject({ type: null, default: true })
+            expect(warnings).toHaveLength(1)
+        })
+
+        it('follows an alias, also inside a list', () => {
+            const result = read([
+                'page_types:',
+                '    pages/post.pug:',
+                '        fields:',
+                '            topic: { default: &topic news }',
+                '            section: { type: string, default: *topic }',
+                '            tags: { type: list, default: [*topic, garden] }',
+            ].join('\n'))
+
+            expect(result.page_types[0].fields.map((field) => field.default)).toEqual(['news', 'news', ['news', 'garden']])
+            expect(result.warnings).toEqual([])
+        })
     })
 
     it('is an empty declaration for a file with nothing but comments', () => {
@@ -185,7 +336,7 @@ describe('readCmsDeclaration', () => {
             '            title: *title',
         ].join('\n'))
 
-        expect(result.page_types[0].fields).toEqual([{ name: 'title', label: 'Title', help: null, type: null, entries: null }])
+        expect(result.page_types[0].fields).toEqual([{ name: 'title', label: 'Title', help: null, type: null, default: null, entries: null }])
         expect(result.warnings).toEqual([{ line: 1, message: 'unknown key "shared", ignored' }])
     })
 
@@ -275,14 +426,14 @@ describe('readCmsDeclaration', () => {
                 { line: 11, message: 'page type "pages/post.pug", field "facts", entry "value": unknown key "type", ignored' },
             ])
             expect(result.page_types[0]).toMatchObject({ label: 'Blog post', folder: null })
-            expect(result.page_types[0].fields[0]).toEqual({ name: 'title', label: 'Title', help: null, type: null, entries: null })
+            expect(result.page_types[0].fields[0]).toEqual({ name: 'title', label: 'Title', help: null, type: null, default: null, entries: null })
             expect(result.page_types[0].fields[1].entries).toEqual([{ name: 'value', label: 'Value', help: null }])
         })
 
         it('an unknown type, keeping the rest of the field', () => {
             const result = read('page_types:\n    pages/post.pug:\n        fields:\n            image: { label: Cover, type: image }\n')
 
-            expect(result.page_types[0].fields).toEqual([{ name: 'image', label: 'Cover', help: null, type: null, entries: null }])
+            expect(result.page_types[0].fields).toEqual([{ name: 'image', label: 'Cover', help: null, type: null, default: null, entries: null }])
             expect(result.warnings).toEqual([{
                 line: 4,
                 message: 'page type "pages/post.pug", field "image": unknown type "image", ignored (known: string, boolean, date, number, list, list_of_objects)',
@@ -352,8 +503,8 @@ describe('readCmsDeclaration', () => {
 
             expect(result.page_types[0].label).toBeNull()
             expect(result.page_types[0].fields).toEqual([
-                { name: 'year', label: null, help: null, type: null, entries: null },
-                { name: 'title', label: null, help: null, type: null, entries: null },
+                { name: 'year', label: null, help: null, type: null, default: null, entries: null },
+                { name: 'title', label: null, help: null, type: null, default: null, entries: null },
             ])
             expect(result.warnings).toEqual([
                 { line: 3, message: 'page type "pages/post.pug": label: expected text, ignored' },
@@ -404,7 +555,7 @@ describe('readCmsDeclaration', () => {
                     page_type: 'pages/list.pug',
                     label: null,
                     folder: null,
-                    fields: [{ name: 'items', label: null, help: null, type: 'list_of_objects', entries: null }],
+                    fields: [{ name: 'items', label: null, help: null, type: 'list_of_objects', default: null, entries: null }],
                 },
             ])
             expect(result.warnings.map(({ line, message }) => [line, message])).toEqual([
@@ -476,6 +627,7 @@ describe('validateSite — config/cms.yaml', () => {
             '        fields:',
             '            date: { label: Published on, type: datetime }',
             '            layout: { label: Template }',
+            '            draft: { type: boolean, default: "true" }',
         ].join('\n'))
         const results = validateSite({ cwd })
         const post = 'page type "pages/post.pug"'
@@ -486,6 +638,8 @@ describe('validateSite — config/cms.yaml', () => {
             [5, `${post}: folder: expected a folder under pages/ such as posts, got "../posts", ignored — ${FIX_KEY}`],
             [7, `${post}, field "date": unknown type "datetime", ignored (known: ${CMS_FIELD_TYPES.join(', ')}) — ${FIX_KEY}`],
             [8, `${post}: field "layout" is set by Nera, not edited as a field, ignored — ${FIX_KEY}`],
+            [9, `${post}, field "draft": default: expected true or false for type boolean, got "true", ` +
+                `ignored — ${FIX_KEY}`],
         ])
         for (const result of results) {
             expect(result).toMatchObject({ file: 'config/cms.yaml', severity: 'warning', rule: 'cms-yaml-ignored' })
