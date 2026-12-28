@@ -122,7 +122,7 @@ or a `; ` — what to do about it, so it is actionable without this README.
 | `page-data-invalid` | error | a data file named in `page_data` is not valid YAML or cannot be read; at the data file and the parser's line, once per file |
 | `page-data-language` | warning | on a site with two or more languages (`lang` plus the keys of `translations` in `config/app.yaml`), a language map in a named data file — a map whose keys are all site languages — lacks one of them (or holds `null` for it), so the plugin falls back to `app.lang`; once per data file, field path (`themes[].audience`) and language, at the first such map |
 | `cms-yaml-unreadable` | warning | Nera Pro ignores `config/cms.yaml` whole: it is not valid YAML, has no mapping at the top level, is a symbolic link or is no file |
-| `cms-yaml-ignored` | warning | Nera Pro ignores one key or value in `config/cms.yaml` (an unknown key or type, a `folder` outside `pages/`, a `default` that does not fit its `type`, a `version` other than `1`); at its line, once per key or value |
+| `cms-yaml-ignored` | warning | Nera Pro ignores one key or value in `config/cms.yaml` (an unknown key or type, a `folder` outside `pages/`, a `default` that does not fit its `type`, an alias without an anchor, a `version` other than `1`); at its line, once per key or value |
 | `cms-yaml-layout-missing` | warning | a page type key in `config/cms.yaml` names no template in the site's or the theme's views, and is no `folder:` key |
 | `include-unresolved` | error | an `include`/`extends` in the pug graph does not resolve |
 | `theme-shadowed` | warning | a `nera new` starter template hides the configured theme's file of the same name |

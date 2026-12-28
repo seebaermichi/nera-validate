@@ -4,7 +4,7 @@ import path from 'node:path'
 import { toDate } from '@nera-static/plugin-utils/dates'
 import { isInsideReal } from '@nera-static/plugin-utils/files'
 import { textOr } from '@nera-static/plugin-utils/values'
-import { isAlias, isMap, isScalar, isSeq, LineCounter, parseDocument } from 'yaml'
+import { isAlias, isMap, isScalar, isSeq, LineCounter, parseDocument, visit } from 'yaml'
 
 // A site's optional `config/cms.yaml`: the editing schema Nera Pro, the hosted
 // editor, reads (labels, help texts, declared types, default values, the entry
@@ -134,6 +134,8 @@ export function readCmsDeclaration(siteDir) {
         return broken(line, `the file does not parse as YAML and is ignored: ${parseProblem(error)}`)
     }
 
+    warnUnknownAliases(reader)
+
     const contents = resolved(reader, document.contents)
     if (isEmpty(contents)) return { version: VERSION, page_types: [], warnings: [] }
     if (!isMap(contents)) return broken(reader.lineOf(contents, 1), 'expected a mapping with page_types at the top level, the file is ignored')
@@ -152,6 +154,23 @@ export function readCmsDeclaration(siteDir) {
     }
 
     return { version: VERSION, page_types: pageTypes, warnings: reader.warnings }
+}
+
+// An alias counts only after its anchor. `yaml` reports an unknown one no
+// sooner than a conversion to JS, which this reader never makes: the value
+// would read as empty, like one left out on purpose. An alias as a key is not
+// named here, since a key that is no plain name is a warning of its own.
+function warnUnknownAliases(reader) {
+    const anchors = new Set()
+    visit(reader.document, {
+        Alias(position, node) {
+            if (position === 'key' || anchors.has(node.source)) return
+            warn(reader, reader.lineOf(node, 1), `alias *${node.source}: no anchor &${node.source} above it, ignored`)
+        },
+        Value(_, node) {
+            if (node.anchor) anchors.add(node.anchor)
+        },
+    })
 }
 
 // Accepts only the plain scalar `1` as written: `yaml` also reads `1.0`, `+1`,

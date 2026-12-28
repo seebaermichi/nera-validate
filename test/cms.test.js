@@ -340,6 +340,48 @@ describe('readCmsDeclaration', () => {
         expect(result.warnings).toEqual([{ line: 1, message: 'unknown key "shared", ignored' }])
     })
 
+    it.each([
+        ['a label', 'label: *nope', { label: null }],
+        ['a type', 'type: *nope', { type: null }],
+        ['a default', 'default: *nope', { default: null }],
+    ])('names an alias without an anchor in %s and leaves the value out', (_, entry, expected) => {
+        const result = read([
+            'page_types:',
+            '    pages/post.pug:',
+            '        fields:',
+            '            title:',
+            `                ${entry}`,
+        ].join('\n'))
+
+        expect(result.page_types[0].fields[0]).toMatchObject({ name: 'title', ...expected })
+        expect(result.warnings).toEqual([{ line: 5, message: 'alias *nope: no anchor &nope above it, ignored' }])
+    })
+
+    it('names an alias in place of a folder, a page type or the version, each at its line', () => {
+        const result = read('version: *one\npage_types:\n    pages/post.pug: *two\n    pages/news.pug:\n        folder: *three\n')
+
+        expect(result.page_types.map(({ page_type, folder }) => [page_type, folder])).toEqual([
+            ['pages/post.pug', null], ['pages/news.pug', null],
+        ])
+        expect(result.warnings.map(({ line, message }) => [line, message.split(':')[0]])).toEqual([
+            [1, 'alias *one'], [3, 'alias *two'], [5, 'alias *three'],
+        ])
+    })
+
+    it('names an alias above its anchor, but not the one below it', () => {
+        const result = read([
+            'page_types:',
+            '    pages/post.pug:',
+            '        fields:',
+            '            early: { label: *title }',
+            '            title: { label: &title Title }',
+            '            late: { label: *title }',
+        ].join('\n'))
+
+        expect(result.page_types[0].fields.map((field) => field.label)).toEqual([null, 'Title', 'Title'])
+        expect(result.warnings).toEqual([{ line: 4, message: 'alias *title: no anchor &title above it, ignored' }])
+    })
+
     describe('the format version', () => {
         it('reads a declaration with version: 1 exactly as without, both as version 1', () => {
             const unversioned = STARTER_CMS.replace('version: 1\n', '')
